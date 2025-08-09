@@ -1,0 +1,11 @@
+/target
+/welcome_app/target
+/iso_root
+*.iso
+*.img
+*.o
+*.elf
+*.debug
+rustc-ice-*.txt
+.vs/
+.vscode/

@@ -1,0 +1,35 @@
+TARGET_TRIPLE = x86_64-unknown-none
+BUILD_DIR    ?= target
+KERNEL_LIB    = $(BUILD_DIR)/$(TARGET_TRIPLE)/release/libkernel.a
+KERNEL_ELF    = $(BUILD_DIR)/$(TARGET_TRIPLE)/release/kernel.elf
+LINKER_SCRIPT = kernel/linker.ld
+
+BOOT_SRCS    = kernel/src/boot/multiboot2_header.S \
+               kernel/src/boot/long_mode.S
+BOOT_OBJS    = $(patsubst kernel/src/boot/%.S,$(BUILD_DIR)/boot/%.o,$(BOOT_SRCS))
+
+all: iso
+
+build:
+	CARGO_TARGET_DIR=$(BUILD_DIR) cargo +nightly build --release -Z build-std=core,alloc,compiler_builtins --target $(TARGET_TRIPLE)
+
+$(BUILD_DIR)/boot/%.o: kernel/src/boot/%.S
+	mkdir -p $(dir $@)
+	cc -m64 -c $< -o $@
+
+$(KERNEL_ELF): $(KERNEL_LIB) $(BOOT_OBJS) $(LINKER_SCRIPT)
+	ld -m elf_x86_64 -T $(LINKER_SCRIPT) -nostdlib -o $(KERNEL_ELF) $(BOOT_OBJS) $(KERNEL_LIB)
+
+iso: build $(KERNEL_ELF)
+	rm -rf iso_root
+	mkdir -p iso_root/boot/grub
+	cp $(KERNEL_ELF) iso_root/boot/kernel.elf
+	cp boot/grub.cfg iso_root/boot/grub/grub.cfg
+	grub-mkrescue -o VenusOS.iso iso_root
+
+run: iso
+	qemu-system-x86_64 -cdrom VenusOS.iso -serial stdio -m 512M
+
+clean:
+	cargo clean
+	rm -rf iso_root VenusOS.iso
