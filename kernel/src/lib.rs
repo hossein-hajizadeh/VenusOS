@@ -7,6 +7,7 @@ extern crate alloc;
 mod console;
 mod drivers;
 mod memory;
+mod trace;
 
 use core::{alloc::Layout, panic::PanicInfo};
 use memory::bump::BumpAllocator;
@@ -20,6 +21,7 @@ pub extern "C" fn kmain(_multiboot_magic: u32, _multiboot_info_addr: u64) -> ! {
     console::blink();
     console::writeline("Booting VenusOS...");
     drivers::serial::init();
+    trace_info!("[BOOT] VenusOS starting");
     drivers::keyboard::init();
     prompt_for_username();
     halt()
@@ -31,7 +33,8 @@ fn panic(_info: &PanicInfo) -> ! {
 }
 
 #[alloc_error_handler]
-fn alloc_error(_layout: Layout) -> ! {
+fn alloc_error(layout: Layout) -> ! {
+    trace_warn!("allocation error: {:?}", layout);
     halt()
 }
 
@@ -51,6 +54,7 @@ fn prompt_for_username() {
     console::clear_row(PROMPT_ROW);
     console::clear_row(GREETING_ROW);
     console::set_position(PROMPT_ROW, 0);
+    trace_info!("[PROMPT] Enter your name:");
 
     let mut buffer = [0u8; 64];
     let len = console::read_line(PROMPT_TEXT, &mut buffer);
@@ -65,4 +69,6 @@ fn prompt_for_username() {
     console::write("Welcome, ");
     console::write(entered);
     console::write("!\n");
+
+    trace_info!("[BOOT] Welcome, {}!", entered);
 }
