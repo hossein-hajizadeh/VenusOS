@@ -4,6 +4,7 @@
 
 extern crate alloc;
 
+mod arch;
 mod console;
 mod drivers;
 mod memory;
@@ -24,6 +25,7 @@ pub extern "C" fn kmain(_multiboot_magic: u32, _multiboot_info_addr: u64) -> ! {
     trace_info!("[BOOT] VenusOS starting");
     drivers::keyboard::init();
     prompt_for_username();
+    arch::x86_64::init();
     halt()
 }
 
