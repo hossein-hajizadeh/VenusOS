@@ -1,7 +1,12 @@
 use std::path::Path;
 
 fn main() {
-    let asm_files = ["src/arch/x86_64/gdt/gdt_flush.S"];
+    let asm_files = [
+        "src/arch/x86_64/gdt/gdt_flush.S",
+        "src/arch/x86_64/idt/idt_load.S",
+        "src/arch/x86_64/interrupts/isr_stub.S",
+        "src/arch/x86_64/idt/default_handler.S",
+    ];
 
     for file in &asm_files {
         println!("cargo:rerun-if-changed={}", file);

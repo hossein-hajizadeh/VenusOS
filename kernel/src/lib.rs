@@ -1,6 +1,6 @@
 #![no_std]
 #![no_main]
-#![feature(alloc_error_handler)]
+#![feature(abi_x86_interrupt, alloc_error_handler)]
 
 extern crate alloc;
 
@@ -8,10 +8,12 @@ mod arch;
 mod console;
 mod drivers;
 mod memory;
+mod scheduler;
 mod trace;
 
 use core::{alloc::Layout, panic::PanicInfo};
 use memory::bump::BumpAllocator;
+use x86_64::instructions::interrupts;
 
 #[global_allocator]
 static GLOBAL_ALLOCATOR: BumpAllocator = BumpAllocator::new();
@@ -26,21 +28,30 @@ pub extern "C" fn kmain(_multiboot_magic: u32, _multiboot_info_addr: u64) -> ! {
     drivers::keyboard::init();
     prompt_for_username();
     arch::x86_64::init();
-    halt()
+    scheduler::init();
+    drivers::timer::init();
+    interrupts::enable();
+
+    // فعلاً فقط با وقفهٔ تایمر بیدار می‌شویم
+    loop {
+        unsafe {
+            core::arch::asm!("hlt");
+        }
+    }
 }
 
 #[panic_handler]
 fn panic(_info: &PanicInfo) -> ! {
-    halt()
+    loop {
+        unsafe {
+            core::arch::asm!("hlt");
+        }
+    }
 }
 
 #[alloc_error_handler]
 fn alloc_error(layout: Layout) -> ! {
     trace_warn!("allocation error: {:?}", layout);
-    halt()
-}
-
-fn halt() -> ! {
     loop {
         unsafe {
             core::arch::asm!("hlt");
