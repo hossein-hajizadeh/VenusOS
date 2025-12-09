@@ -1,5 +1,4 @@
-use crate::kernel_core::console;
-use crate::trace_info;
+use crate::{arch, kernel_core::console, trace_info};
 
 pub fn start() {
     console::writeline("Shell ready. Type `help`.");
@@ -15,9 +14,14 @@ pub fn start() {
 
         match command {
             "" => {}
-            "help" => console::writeline("Commands: help, about, clear"),
+            "help" => console::writeline("Commands: help, about, clear, shutdown"),
             "about" => console::writeline("VenusOS prototype shell."),
             "clear" => console::clear(),
+            "shutdown" | "poweroff" => {
+                console::writeline("Shutting down...");
+                trace_info!("[SHELL] shutdown requested");
+                arch::shutdown();
+            }
             _ => console::writeline("Unknown command."),
         }
 

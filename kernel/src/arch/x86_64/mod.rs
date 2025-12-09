@@ -1,3 +1,5 @@
+use x86_64::instructions::{hlt, port::Port};
+
 pub mod apic;
 pub mod gdt;
 pub mod idt;
@@ -11,4 +13,28 @@ pub fn init() {
     apic::local_apic::init();
     apic::ioapic::init();
     pic::disable();
+}
+
+pub fn shutdown() -> ! {
+    unsafe {
+        vmware_poweroff();
+        Port::<u16>::new(0x604).write(0x2000);
+        Port::<u16>::new(0xB004).write(0x2000);
+        Port::<u8>::new(0xF4).write(0x00);
+    }
+
+    loop {
+        hlt();
+    }
+}
+
+unsafe fn vmware_poweroff() {
+    core::arch::asm!(
+        "mov eax, 0x564D5868",
+        "xor ebx, ebx",
+        "mov ecx, 0x0a",
+        "mov dx, 0x5658",
+        "in eax, dx",
+        options(nomem, nostack)
+    );
 }
