@@ -1,21 +1,10 @@
-use core::{
-    hint::spin_loop,
-    sync::atomic::{AtomicBool, Ordering},
-};
-
-use x86_64::instructions::interrupts;
+use crate::kernel_core::console;
 
 const DATA_PORT: u16 = 0x60;
 const STATUS_PORT: u16 = 0x64;
 
 static mut SHIFT: bool = false;
 static mut EXTENDED: bool = false;
-
-const QUEUE_SIZE: usize = 128;
-static mut QUEUE: [u8; QUEUE_SIZE] = [0; QUEUE_SIZE];
-static mut HEAD: usize = 0;
-static mut TAIL: usize = 0;
-static QUEUE_LOCK: AtomicBool = AtomicBool::new(false);
 
 pub fn init() {
     unsafe {
@@ -24,18 +13,9 @@ pub fn init() {
     }
 }
 
-pub fn read_char_blocking() -> char {
-    loop {
-        if let Some(c) = dequeue_char() {
-            return c as char;
-        }
-        interrupts::enable_and_hlt();
-    }
-}
-
 pub fn handle_interrupt() {
     if let Some(ch) = read_scancode_char() {
-        enqueue_char(ch as u8);
+        console::push_input_char(ch as u8);
     }
 }
 
@@ -127,45 +107,6 @@ fn scancode_to_char(code: u8, shift: bool) -> Option<char> {
         0x39 => Some(' '),
         _ => None,
     }
-}
-
-fn enqueue_char(byte: u8) {
-    with_queue(|head, tail, buffer| {
-        let next = (*head + 1) % QUEUE_SIZE;
-        if next != *tail {
-            buffer[*head] = byte;
-            *head = next;
-        }
-    });
-}
-
-fn dequeue_char() -> Option<u8> {
-    let mut result = None;
-    with_queue(|head, tail, buffer| {
-        if *tail != *head {
-            result = Some(buffer[*tail]);
-            *tail = (*tail + 1) % QUEUE_SIZE;
-        }
-    });
-    result
-}
-
-fn with_queue<F>(f: F)
-where
-    F: FnOnce(&mut usize, &mut usize, &mut [u8; QUEUE_SIZE]),
-{
-    while QUEUE_LOCK
-        .compare_exchange(false, true, Ordering::Acquire, Ordering::Relaxed)
-        .is_err()
-    {
-        spin_loop();
-    }
-
-    unsafe {
-        f(&mut HEAD, &mut TAIL, &mut QUEUE);
-    }
-
-    QUEUE_LOCK.store(false, Ordering::Release);
 }
 
 unsafe fn inb(port: u16) -> u8 {

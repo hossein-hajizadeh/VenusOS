@@ -12,7 +12,7 @@ use crate::{
         gdt::DF_IST,
         interrupts::{InterruptIndex, APIC_ERROR_VECTOR, SPURIOUS_VECTOR},
     },
-    drivers::{keyboard, timer},
+    drivers::{keyboard, serial, timer},
     trace_error, trace_info,
 };
 
@@ -56,6 +56,11 @@ extern "x86-interrupt" fn apic_timer(_stack: InterruptStackFrame) {
 
 extern "x86-interrupt" fn keyboard_irq(_stack: InterruptStackFrame) {
     keyboard::handle_interrupt();
+    local_apic::eoi();
+}
+
+extern "x86-interrupt" fn serial_irq(_stack: InterruptStackFrame) {
+    serial::handle_interrupt();
     local_apic::eoi();
 }
 
@@ -105,6 +110,7 @@ pub fn init() {
 
         IDT[InterruptIndex::ApicTimer.as_usize()].set_handler_fn(apic_timer);
         IDT[InterruptIndex::Keyboard.as_usize()].set_handler_fn(keyboard_irq);
+        IDT[InterruptIndex::Serial.as_usize()].set_handler_fn(serial_irq);
         IDT[InterruptIndex::Spurious.as_usize()].set_handler_fn(spurious);
         IDT[APIC_ERROR_VECTOR as usize].set_handler_fn(apic_error);
 

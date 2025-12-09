@@ -2,6 +2,7 @@
 
 pub const APIC_TIMER_VECTOR: u8 = 32; // اولین وقفه قابل استفاده بعد از استثناها
 pub const KEYBOARD_VECTOR: u8 = APIC_TIMER_VECTOR + 1;
+pub const SERIAL_VECTOR: u8 = KEYBOARD_VECTOR + 1;
 pub const SPURIOUS_VECTOR: u8 = 0xFF;
 pub const APIC_ERROR_VECTOR: u8 = 0xFE;
 
@@ -10,6 +11,7 @@ pub const APIC_ERROR_VECTOR: u8 = 0xFE;
 pub enum InterruptIndex {
     ApicTimer = APIC_TIMER_VECTOR,
     Keyboard = KEYBOARD_VECTOR,
+    Serial = SERIAL_VECTOR,
     Spurious = SPURIOUS_VECTOR,
 }
 

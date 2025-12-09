@@ -1,23 +1,32 @@
 use core::fmt::{self, Write};
 
+use crate::kernel_core::console;
+
 const COM1_PORT: u16 = 0x3F8;
+const REG_DATA: u16 = COM1_PORT;
+const REG_INTERRUPT_ENABLE: u16 = COM1_PORT + 1;
+const REG_FIFO_CTRL: u16 = COM1_PORT + 2;
+const REG_LINE_CTRL: u16 = COM1_PORT + 3;
+const REG_MODEM_CTRL: u16 = COM1_PORT + 4;
+const REG_LINE_STATUS: u16 = COM1_PORT + 5;
 
 pub fn init() {
     unsafe {
-        outb(COM1_PORT + 1, 0x00); // disable interrupts
-        outb(COM1_PORT + 3, 0x80); // enable DLAB
-        outb(COM1_PORT + 0, 0x03); // 38400 baud (divisor low)
-        outb(COM1_PORT + 1, 0x00); // divisor high
-        outb(COM1_PORT + 3, 0x03); // 8 bits, no parity, one stop bit
-        outb(COM1_PORT + 2, 0xC7); // enable FIFO, clear them
-        outb(COM1_PORT + 4, 0x0B); // IRQs enabled, RTS/DSR set
+        outb(REG_INTERRUPT_ENABLE, 0x00); // disable interrupts
+        outb(REG_LINE_CTRL, 0x80); // enable DLAB
+        outb(REG_DATA, 0x03); // 38400 baud (divisor low)
+        outb(REG_INTERRUPT_ENABLE, 0x00); // divisor high
+        outb(REG_LINE_CTRL, 0x03); // 8 bits, no parity, one stop bit
+        outb(REG_FIFO_CTRL, 0xC7); // enable FIFO, clear them
+        outb(REG_MODEM_CTRL, 0x0B); // IRQs enabled, RTS/DSR set
+        outb(REG_INTERRUPT_ENABLE, 0x01); // enable received data available interrupt
     }
 }
 
 pub fn write_byte(byte: u8) {
     unsafe {
-        while inb(COM1_PORT + 5) & 0x20 == 0 {}
-        outb(COM1_PORT, byte);
+        while inb(REG_LINE_STATUS) & 0x20 == 0 {}
+        outb(REG_DATA, byte);
     }
 }
 
@@ -48,4 +57,20 @@ unsafe fn inb(port: u16) -> u8 {
     let value: u8;
     core::arch::asm!("in al, dx", out("al") value, in("dx") port);
     value
+}
+
+pub fn handle_interrupt() {
+    while let Some(byte) = try_read_byte() {
+        console::push_input_char(byte);
+    }
+}
+
+pub fn try_read_byte() -> Option<u8> {
+    unsafe {
+        if inb(REG_LINE_STATUS) & 0x01 != 0 {
+            Some(inb(REG_DATA))
+        } else {
+            None
+        }
+    }
 }

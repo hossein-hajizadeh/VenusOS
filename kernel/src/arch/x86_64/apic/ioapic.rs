@@ -1,6 +1,9 @@
 use core::ptr::{read_volatile, write_volatile};
 
-use crate::arch::x86_64::{apic::local_apic, interrupts::KEYBOARD_VECTOR};
+use crate::arch::x86_64::{
+    apic::local_apic,
+    interrupts::{KEYBOARD_VECTOR, SERIAL_VECTOR},
+};
 
 const IOAPIC_BASE: u64 = 0xFEC0_0000;
 const REG_SELECT: u64 = IOAPIC_BASE;
@@ -40,6 +43,8 @@ pub fn init() {
     let dest = local_apic::id() as u64;
     // Keyboard (IRQ1) routed to APIC keyboard vector
     route_irq(1, KEYBOARD_VECTOR, dest, false);
+    // Serial (IRQ4) routed to serial vector
+    route_irq(4, SERIAL_VECTOR, dest, false);
 }
 
 pub fn mask_irq(irq: u8) {
