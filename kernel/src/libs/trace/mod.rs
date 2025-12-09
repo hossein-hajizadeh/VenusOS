@@ -70,3 +70,10 @@ macro_rules! trace_warn {
         $crate::libs::trace::log($crate::libs::trace::Level::Warn, core::format_args!($($arg)*));
     }};
 }
+
+#[macro_export]
+macro_rules! trace_error {
+    ($($arg:tt)*) => {{
+        $crate::libs::trace::log($crate::libs::trace::Level::Error, core::format_args!($($arg)*));
+    }};
+}

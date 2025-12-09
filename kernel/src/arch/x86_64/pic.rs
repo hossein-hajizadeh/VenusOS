@@ -29,6 +29,13 @@ pub fn init() {
     }
 }
 
+pub fn disable() {
+    unsafe {
+        outb(PIC1_DATA, 0xFF);
+        outb(PIC2_DATA, 0xFF);
+    }
+}
+
 pub fn notify_end_of_interrupt(irq: u8) {
     unsafe {
         if irq >= 8 {

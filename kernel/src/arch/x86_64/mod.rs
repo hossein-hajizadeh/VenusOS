@@ -9,4 +9,6 @@ pub fn init() {
     idt::init(); // IDT
     pic::init();
     apic::local_apic::init();
+    apic::ioapic::init();
+    pic::disable();
 }
