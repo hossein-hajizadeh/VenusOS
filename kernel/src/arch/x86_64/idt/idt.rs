@@ -3,8 +3,8 @@
 use x86_64::structures::idt::{InterruptDescriptorTable, InterruptStackFrame, PageFaultErrorCode};
 
 use crate::{
-    arch::x86_64::{gdt::DF_IST, interrupts::InterruptIndex},
-    drivers::timer,
+    arch::x86_64::{gdt::DF_IST, interrupts::InterruptIndex, pic},
+    drivers::{keyboard, timer},
 };
 
 static mut IDT: InterruptDescriptorTable = InterruptDescriptorTable::new();
@@ -27,6 +27,11 @@ extern "x86-interrupt" fn df(_stack: InterruptStackFrame, _code: u64) -> ! {
 
 extern "x86-interrupt" fn apic_timer(_stack: InterruptStackFrame) {
     timer::handle_interrupt();
+}
+
+extern "x86-interrupt" fn keyboard_irq(_stack: InterruptStackFrame) {
+    keyboard::handle_interrupt();
+    pic::notify_end_of_interrupt(1);
 }
 
 pub fn init() {
@@ -57,6 +62,7 @@ pub fn init() {
         IDT.virtualization.set_handler_fn(no_err);
 
         IDT[InterruptIndex::ApicTimer.as_usize()].set_handler_fn(apic_timer);
+        IDT[InterruptIndex::Keyboard.as_usize()].set_handler_fn(keyboard_irq);
 
         IDT.load();
     }
