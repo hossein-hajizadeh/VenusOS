@@ -1,4 +1,5 @@
-use crate::{console, trace_info};
+use crate::kernel_core::console;
+use crate::trace_info;
 
 pub fn start() {
     console::writeline("Shell ready. Type `help`.");

@@ -5,15 +5,13 @@
 extern crate alloc;
 
 mod arch;
-mod console;
 mod drivers;
-mod memory;
-mod scheduler;
-mod shell;
-mod trace;
+mod kernel_core;
+mod libs;
 
 use core::{alloc::Layout, panic::PanicInfo};
-use memory::bump::BumpAllocator;
+use kernel_core::memory::bump::BumpAllocator;
+use kernel_core::{console, scheduler, shell};
 use x86_64::instructions::interrupts;
 
 #[global_allocator]

@@ -3,7 +3,7 @@ use core::{
     sync::atomic::{AtomicU64, Ordering},
 };
 
-use crate::console;
+use crate::kernel_core::console;
 
 static TICKS: AtomicU64 = AtomicU64::new(0);
 

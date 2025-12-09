@@ -13,6 +13,6 @@ pub fn init() {
 }
 
 pub fn handle_interrupt() {
-    crate::scheduler::tick();
+    crate::kernel_core::scheduler::tick();
     local_apic::eoi();
 }

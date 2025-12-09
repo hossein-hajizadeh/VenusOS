@@ -3,7 +3,7 @@ use core::{
     sync::atomic::{AtomicU8, Ordering},
 };
 
-use crate::{console, drivers::serial};
+use crate::drivers::serial;
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 #[repr(u8)]
@@ -50,44 +50,23 @@ fn serial_log(level: Level, args: fmt::Arguments<'_>) {
     let _ = logger.write_str("\n");
 }
 
-#[allow(dead_code)]
-pub fn console_log(level: Level, args: fmt::Arguments<'_>) {
-    if !enabled(level) {
-        return;
-    }
-
-    let mut writer = ConsoleWriter;
-    let _ = write!(writer, "[{}] ", level.as_str());
-    let _ = writer.write_fmt(args);
-    let _ = writer.write_str("\n");
-}
-
-struct ConsoleWriter;
-
-impl Write for ConsoleWriter {
-    fn write_str(&mut self, s: &str) -> fmt::Result {
-        console::write(s);
-        Ok(())
-    }
-}
-
 #[macro_export]
 macro_rules! trace_debug {
     ($($arg:tt)*) => {{
-        $crate::trace::log($crate::trace::Level::Debug, core::format_args!($($arg)*));
+        $crate::libs::trace::log($crate::libs::trace::Level::Debug, core::format_args!($($arg)*));
     }};
 }
 
 #[macro_export]
 macro_rules! trace_info {
     ($($arg:tt)*) => {{
-        $crate::trace::log($crate::trace::Level::Info, core::format_args!($($arg)*));
+        $crate::libs::trace::log($crate::libs::trace::Level::Info, core::format_args!($($arg)*));
     }};
 }
 
 #[macro_export]
 macro_rules! trace_warn {
     ($($arg:tt)*) => {{
-        $crate::trace::log($crate::trace::Level::Warn, core::format_args!($($arg)*));
+        $crate::libs::trace::log($crate::libs::trace::Level::Warn, core::format_args!($($arg)*));
     }};
 }
