@@ -24,6 +24,7 @@ pub fn handle_interrupt() {
     TICKS.fetch_add(1, Ordering::Relaxed);
     crate::kernel_core::scheduler::tick();
     local_apic::eoi();
+    crate::kernel_core::scheduler::preempt();
 }
 
 pub fn ticks() -> u64 {

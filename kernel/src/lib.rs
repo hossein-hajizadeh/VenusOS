@@ -33,7 +33,7 @@ pub extern "C" fn kmain(_multiboot_magic: u32, _multiboot_info_addr: u64) -> ! {
     scheduler::init();
     drivers::timer::init();
     interrupts::enable();
-    prompt_for_username(&console);
+    //prompt_for_username(&console);
     scheduler::spawn(services::shell::start).expect("failed to create shell thread");
     scheduler::spawn(services::shell::status_thread).expect("failed to create status thread");
     scheduler::start();
