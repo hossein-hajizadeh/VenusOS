@@ -40,10 +40,22 @@ pub extern "C" fn kmain(_multiboot_magic: u32, _multiboot_info_addr: u64) -> ! {
 }
 
 #[panic_handler]
-fn panic(_info: &PanicInfo) -> ! {
+fn panic(info: &PanicInfo) -> ! {
+    if let Some(location) = info.location() {
+        trace_error!(
+            "[PANIC] {}:{}:{} {}",
+            location.file(),
+            location.line(),
+            location.column(),
+            info
+        );
+    } else {
+        trace_error!("[PANIC] {}", info);
+    }
+    drivers::serial::write_str("[PANIC] system halted\n");
     loop {
         unsafe {
-            core::arch::asm!("hlt");
+            core::arch::asm!("cli; hlt");
         }
     }
 }

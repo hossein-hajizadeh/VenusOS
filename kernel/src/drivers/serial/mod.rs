@@ -1,4 +1,8 @@
-use core::fmt::{self, Write};
+use core::{
+    fmt::{self, Write},
+    hint::spin_loop,
+    sync::atomic::{AtomicBool, Ordering},
+};
 
 use crate::services::console;
 
@@ -9,6 +13,8 @@ const REG_FIFO_CTRL: u16 = COM1_PORT + 2;
 const REG_LINE_CTRL: u16 = COM1_PORT + 3;
 const REG_MODEM_CTRL: u16 = COM1_PORT + 4;
 const REG_LINE_STATUS: u16 = COM1_PORT + 5;
+
+static SERIAL_LOCK: AtomicBool = AtomicBool::new(false);
 
 pub fn init() {
     unsafe {
@@ -24,27 +30,38 @@ pub fn init() {
 }
 
 pub fn write_byte(byte: u8) {
+    let _guard = SerialGuard::new();
     unsafe {
-        while inb(REG_LINE_STATUS) & 0x20 == 0 {}
-        outb(REG_DATA, byte);
+        write_byte_unlocked(byte);
     }
 }
 
 pub fn write_str(s: &str) {
-    for b in s.bytes() {
-        write_byte(b);
+    let _guard = SerialGuard::new();
+    unsafe {
+        for b in s.bytes() {
+            write_byte_unlocked(b);
+        }
     }
 }
 
 pub fn logger() -> SerialLogger {
-    SerialLogger
+    SerialLogger {
+        _guard: SerialGuard::new(),
+    }
 }
 
-pub struct SerialLogger;
+pub struct SerialLogger {
+    _guard: SerialGuard,
+}
 
 impl Write for SerialLogger {
     fn write_str(&mut self, s: &str) -> fmt::Result {
-        write_str(s);
+        unsafe {
+            for b in s.bytes() {
+                write_byte_unlocked(b);
+            }
+        }
         Ok(())
     }
 }
@@ -72,5 +89,30 @@ pub fn try_read_byte() -> Option<u8> {
         } else {
             None
         }
+    }
+}
+
+unsafe fn write_byte_unlocked(byte: u8) {
+    while inb(REG_LINE_STATUS) & 0x20 == 0 {}
+    outb(REG_DATA, byte);
+}
+
+struct SerialGuard;
+
+impl SerialGuard {
+    fn new() -> Self {
+        while SERIAL_LOCK
+            .compare_exchange(false, true, Ordering::Acquire, Ordering::Relaxed)
+            .is_err()
+        {
+            spin_loop();
+        }
+        Self
+    }
+}
+
+impl Drop for SerialGuard {
+    fn drop(&mut self) {
+        SERIAL_LOCK.store(false, Ordering::Release);
     }
 }
