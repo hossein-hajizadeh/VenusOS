@@ -1,4 +1,4 @@
-use crate::kernel_core::console;
+use crate::services::console;
 
 const DATA_PORT: u16 = 0x60;
 const STATUS_PORT: u16 = 0x64;

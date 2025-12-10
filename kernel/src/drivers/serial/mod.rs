@@ -1,6 +1,6 @@
 use core::fmt::{self, Write};
 
-use crate::kernel_core::console;
+use crate::services::console;
 
 const COM1_PORT: u16 = 0x3F8;
 const REG_DATA: u16 = COM1_PORT;

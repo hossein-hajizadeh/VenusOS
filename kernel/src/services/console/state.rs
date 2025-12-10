@@ -5,15 +5,79 @@ use core::{
     sync::atomic::{AtomicBool, Ordering},
 };
 
-use alloc::string::String;
-use x86_64::instructions::interrupts;
-
 const VGA_BUFFER: *mut u16 = 0xb8000 as *mut u16;
 const WIDTH: usize = 80;
 const HEIGHT: usize = 25;
 const SCROLLBACK_LINES: usize = 256;
 const ESC_BUF_LEN: usize = 16;
-const INPUT_QUEUE_SIZE: usize = 256;
+
+pub(super) fn clear() {
+    with_console(|c| c.clear());
+}
+
+pub(super) fn clear_row(row: usize) {
+    with_console(|c| c.clear_row(row));
+}
+
+pub(super) fn set_position(row: usize, col: usize) {
+    with_console(|c| c.set_position(row, col));
+}
+
+pub(super) fn write(s: &str) {
+    with_console(|c| c.write_str(s));
+}
+
+pub(super) fn write_line(s: &str) {
+    with_console(|c| {
+        c.write_str(s);
+        c.newline();
+    });
+}
+
+pub(super) fn writeline(s: &str) {
+    with_console(|c| {
+        if c.col != 0 {
+            c.newline();
+        }
+        c.write_str(s);
+        c.newline();
+    });
+}
+
+pub(super) fn write_str_at(row: usize, col: usize, s: &str) {
+    with_console(|c| c.write_str_at(row, col, s));
+}
+
+pub(super) fn write_char_at(row: usize, col: usize, ch: char) {
+    with_console(|c| c.write_char_at(row, col, ch));
+}
+
+pub(super) fn blink() {
+    with_console(|c| c.blink());
+}
+
+pub(super) fn write_byte(byte: u8) {
+    with_console(|c| c.write_byte(byte));
+}
+
+fn with_console<F, R>(f: F) -> R
+where
+    F: FnOnce(&mut Console) -> R,
+{
+    while LOCK
+        .compare_exchange(false, true, Ordering::Acquire, Ordering::Relaxed)
+        .is_err()
+    {
+        spin_loop();
+    }
+
+    let res = f(unsafe { &mut CONSOLE });
+    LOCK.store(false, Ordering::Release);
+    res
+}
+
+static LOCK: AtomicBool = AtomicBool::new(false);
+static mut CONSOLE: Console = Console::new();
 
 struct Console {
     row: usize,
@@ -288,191 +352,4 @@ fn parse_row_col(params: &[u8]) -> (usize, usize) {
     let row = parse_param(row_bytes).unwrap_or(1).saturating_sub(1);
     let col = parse_param(col_bytes).unwrap_or(1).saturating_sub(1);
     (row.min(HEIGHT - 1), col.min(WIDTH - 1))
-}
-
-static LOCK: AtomicBool = AtomicBool::new(false);
-static mut CONSOLE: Console = Console::new();
-
-fn with_console<F, R>(f: F) -> R
-where
-    F: FnOnce(&mut Console) -> R,
-{
-    while LOCK
-        .compare_exchange(false, true, Ordering::Acquire, Ordering::Relaxed)
-        .is_err()
-    {
-        spin_loop();
-    }
-
-    let res = f(unsafe { &mut CONSOLE });
-    LOCK.store(false, Ordering::Release);
-    res
-}
-
-pub fn clear() {
-    with_console(|c| c.clear());
-}
-
-pub fn clear_row(row: usize) {
-    with_console(|c| c.clear_row(row));
-}
-
-pub fn set_position(row: usize, col: usize) {
-    with_console(|c| c.set_position(row, col));
-}
-
-pub fn write(s: &str) {
-    with_console(|c| c.write_str(s));
-}
-
-pub fn write_line(s: &str) {
-    with_console(|c| {
-        c.write_str(s);
-        c.newline();
-    });
-}
-
-pub fn writeline(s: &str) {
-    with_console(|c| {
-        if c.col != 0 {
-            c.newline();
-        }
-        c.write_str(s);
-        c.newline();
-    });
-}
-
-pub fn write_str_at(row: usize, col: usize, s: &str) {
-    with_console(|c| c.write_str_at(row, col, s));
-}
-
-pub fn write_char_at(row: usize, col: usize, ch: char) {
-    with_console(|c| c.write_char_at(row, col, ch));
-}
-
-pub fn read_line(prompt: &str, buffer: &mut [u8]) -> usize {
-    write(prompt);
-    read_into(buffer)
-}
-
-pub fn read_line_owned(prompt: &str) -> String {
-    write(prompt);
-    let mut buf = String::new();
-    loop {
-        let byte = read_input_char_blocking();
-        match byte {
-            b'\n' => {
-                with_console(|console| console.write_byte(b'\n'));
-                break;
-            }
-            b'\x08' | 0x7F => {
-                if buf.pop().is_some() {
-                    with_console(|console| console.write_byte(b'\x08'));
-                }
-            }
-            byte if byte.is_ascii() && !byte.is_ascii_control() => {
-                buf.push(byte as char);
-                with_console(|console| console.write_byte(byte));
-            }
-            _ => {}
-        }
-    }
-    buf
-}
-
-fn read_into(buffer: &mut [u8]) -> usize {
-    let mut len = 0usize;
-    loop {
-        let byte = read_input_char_blocking();
-        match byte {
-            b'\n' => {
-                with_console(|console| console.write_byte(b'\n'));
-                break;
-            }
-            b'\x08' | 0x7F => {
-                if len > 0 {
-                    len -= 1;
-                    with_console(|console| console.write_byte(b'\x08'));
-                }
-            }
-            byte if byte.is_ascii() && !byte.is_ascii_control() => {
-                if len < buffer.len() {
-                    buffer[len] = byte;
-                    len += 1;
-                    with_console(|console| console.write_byte(byte));
-                }
-            }
-            _ => {}
-        }
-    }
-    len
-}
-
-pub fn blink() {
-    with_console(|c| c.blink());
-}
-
-const fn normalize_byte(byte: u8) -> u8 {
-    match byte {
-        b'\r' => b'\n',
-        _ => byte,
-    }
-}
-
-pub fn push_input_char(byte: u8) {
-    let normalized = normalize_byte(byte);
-    input_enqueue(normalized);
-}
-
-fn read_input_char_blocking() -> u8 {
-    loop {
-        if let Some(byte) = input_dequeue() {
-            return byte;
-        }
-        interrupts::enable_and_hlt();
-    }
-}
-
-static INPUT_LOCK: AtomicBool = AtomicBool::new(false);
-static mut INPUT_BUFFER: [u8; INPUT_QUEUE_SIZE] = [0; INPUT_QUEUE_SIZE];
-static mut INPUT_HEAD: usize = 0;
-static mut INPUT_TAIL: usize = 0;
-
-fn input_enqueue(byte: u8) {
-    with_input_queue(|head, tail, buffer| {
-        let next = (*head + 1) % INPUT_QUEUE_SIZE;
-        if next != *tail {
-            buffer[*head] = byte;
-            *head = next;
-        }
-    });
-}
-
-fn input_dequeue() -> Option<u8> {
-    let mut result = None;
-    with_input_queue(|head, tail, buffer| {
-        if *tail != *head {
-            result = Some(buffer[*tail]);
-            *tail = (*tail + 1) % INPUT_QUEUE_SIZE;
-        }
-    });
-    result
-}
-
-fn with_input_queue<F>(f: F)
-where
-    F: FnOnce(&mut usize, &mut usize, &mut [u8; INPUT_QUEUE_SIZE]),
-{
-    while INPUT_LOCK
-        .compare_exchange(false, true, Ordering::Acquire, Ordering::Relaxed)
-        .is_err()
-    {
-        spin_loop();
-    }
-
-    unsafe {
-        f(&mut INPUT_HEAD, &mut INPUT_TAIL, &mut INPUT_BUFFER);
-    }
-
-    INPUT_LOCK.store(false, Ordering::Release);
 }

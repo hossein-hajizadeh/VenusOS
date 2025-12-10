@@ -3,7 +3,7 @@ use core::{
     sync::atomic::{AtomicU64, Ordering},
 };
 
-use crate::kernel_core::console;
+use crate::services::console;
 
 static TICKS: AtomicU64 = AtomicU64::new(0);
 
@@ -19,12 +19,16 @@ fn display_tick_count(count: u64) {
     const ROW: usize = 1;
     const LABEL: &str = "Timer ticks: ";
 
-    console::clear_row(ROW);
-    console::write_str_at(ROW, 0, LABEL);
+    let Some(console) = console::client() else {
+        return;
+    };
+
+    console.clear_row(ROW);
+    console.write_str_at(ROW, 0, LABEL);
     let mut tmp = [0u8; 20];
     let digits = to_decimal(count, &mut tmp);
     if let Ok(text) = str::from_utf8(&tmp[..digits]) {
-        console::write_str_at(ROW, LABEL.len(), text);
+        console.write_str_at(ROW, LABEL.len(), text);
     }
 }
 

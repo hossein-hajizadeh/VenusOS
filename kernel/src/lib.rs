@@ -8,10 +8,12 @@ mod arch;
 mod drivers;
 mod kernel_core;
 mod libs;
+mod services;
 
 use core::{alloc::Layout, panic::PanicInfo};
 use kernel_core::memory::bump::BumpAllocator;
-use kernel_core::{console, scheduler, shell};
+use kernel_core::scheduler;
+use services::console::ConsoleClient;
 use x86_64::instructions::interrupts;
 
 #[global_allocator]
@@ -19,17 +21,19 @@ static GLOBAL_ALLOCATOR: BumpAllocator = BumpAllocator::new();
 
 #[no_mangle]
 pub extern "C" fn kmain(_multiboot_magic: u32, _multiboot_info_addr: u64) -> ! {
-    console::clear();
-    console::blink();
-    console::writeline("Booting VenusOS...");
+    services::init_services().expect("failed to init core services");
+    let console = ConsoleClient::connect().expect("console service unavailable");
+    console.clear();
+    console.blink();
+    console.writeline("Booting VenusOS...");
     drivers::serial::init();
     trace_info!("[BOOT] VenusOS starting");
     arch::x86_64::init();
     drivers::keyboard::init();
     drivers::timer::init();
     interrupts::enable();
-    prompt_for_username();
-    shell::start();
+    prompt_for_username(&console);
+    services::shell::start();
     scheduler::init();
 
     // فعلاً فقط با وقفهٔ تایمر بیدار می‌شویم
@@ -59,29 +63,29 @@ fn alloc_error(layout: Layout) -> ! {
     }
 }
 
-fn prompt_for_username() {
+fn prompt_for_username(console: &ConsoleClient) {
     const PROMPT_ROW: usize = 2;
     const GREETING_ROW: usize = PROMPT_ROW + 1;
     const PROMPT_TEXT: &str = "Enter your name: ";
 
-    console::clear_row(PROMPT_ROW);
-    console::clear_row(GREETING_ROW);
-    console::set_position(PROMPT_ROW, 0);
+    console.clear_row(PROMPT_ROW);
+    console.clear_row(GREETING_ROW);
+    console.set_position(PROMPT_ROW, 0);
     trace_info!("[PROMPT] Enter your name:");
 
     let mut buffer = [0u8; 64];
-    let len = console::read_line(PROMPT_TEXT, &mut buffer);
+    let len = console.read_line(PROMPT_TEXT, &mut buffer);
     let entered = core::str::from_utf8(&buffer[..len]).unwrap_or("friend");
     let entered = if entered.is_empty() {
         "friend"
     } else {
         entered
     };
-    console::clear_row(GREETING_ROW);
-    console::set_position(GREETING_ROW, 0);
-    console::write("Welcome, ");
-    console::write(entered);
-    console::write("!\n");
+    console.clear_row(GREETING_ROW);
+    console.set_position(GREETING_ROW, 0);
+    console.write("Welcome, ");
+    console.write(entered);
+    console.write("!\n");
 
     trace_info!("[BOOT] Welcome, {}!", entered);
 }
