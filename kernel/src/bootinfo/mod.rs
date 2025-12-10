@@ -4,6 +4,7 @@ const MULTIBOOT2_MAGIC: u32 = 0x36d7_6289;
 const TAG_END: u32 = 0;
 const TAG_CMDLINE: u32 = 1;
 const TAG_MEMORY_MAP: u32 = 6;
+const MAX_MEMORY_REGIONS: usize = 32;
 
 #[repr(C, packed)]
 struct TagHeader {
@@ -27,10 +28,24 @@ struct MemoryMapEntry {
     reserved: u32,
 }
 
+#[derive(Clone, Copy)]
+pub struct MemoryRegion {
+    pub start: u64,
+    pub len: u64,
+}
+
+impl MemoryRegion {
+    const fn empty() -> Self {
+        MemoryRegion { start: 0, len: 0 }
+    }
+}
+
 pub struct BootSummary {
     pub magic_valid: bool,
     pub command_line: Option<&'static str>,
     pub usable_memory_bytes: u64,
+    memory_regions: [MemoryRegion; MAX_MEMORY_REGIONS],
+    memory_region_count: usize,
 }
 
 impl BootSummary {
@@ -39,7 +54,21 @@ impl BootSummary {
             magic_valid: false,
             command_line: None,
             usable_memory_bytes: 0,
+            memory_regions: [MemoryRegion::empty(); MAX_MEMORY_REGIONS],
+            memory_region_count: 0,
         }
+    }
+
+    pub fn usable_regions(&self) -> &[MemoryRegion] {
+        &self.memory_regions[..self.memory_region_count]
+    }
+
+    fn push_region(&mut self, start: u64, len: u64) {
+        if self.memory_region_count < MAX_MEMORY_REGIONS {
+            self.memory_regions[self.memory_region_count] = MemoryRegion { start, len };
+            self.memory_region_count += 1;
+        }
+        self.usable_memory_bytes = self.usable_memory_bytes.saturating_add(len);
     }
 }
 
@@ -64,6 +93,8 @@ unsafe fn parse_info(base_ptr: *const u8) -> BootSummary {
         magic_valid: true,
         command_line: None,
         usable_memory_bytes: 0,
+        memory_regions: [MemoryRegion::empty(); MAX_MEMORY_REGIONS],
+        memory_region_count: 0,
     };
 
     while offset < total_size {
@@ -77,11 +108,7 @@ unsafe fn parse_info(base_ptr: *const u8) -> BootSummary {
             TAG_CMDLINE => {
                 summary.command_line = parse_cmdline(tag_ptr, header.size as usize);
             }
-            TAG_MEMORY_MAP => {
-                summary.usable_memory_bytes = summary
-                    .usable_memory_bytes
-                    .saturating_add(parse_memory_map(tag_ptr, header.size as usize));
-            }
+            TAG_MEMORY_MAP => parse_memory_map(tag_ptr, header.size as usize, &mut summary),
             _ => {}
         }
 
@@ -107,17 +134,16 @@ fn parse_cmdline(tag_ptr: *const u8, size: usize) -> Option<&'static str> {
     str::from_utf8(&bytes[..end]).ok()
 }
 
-fn parse_memory_map(tag_ptr: *const u8, size: usize) -> u64 {
+fn parse_memory_map(tag_ptr: *const u8, size: usize, summary: &mut BootSummary) {
     if size < mem::size_of::<MemoryMapTag>() {
-        return 0;
+        return;
     }
 
     let tag = unsafe { &*(tag_ptr as *const MemoryMapTag) };
-    let mut total = 0u64;
     let entries_bytes = size - mem::size_of::<MemoryMapTag>();
     let entry_size = tag.entry_size as usize;
     if entry_size == 0 {
-        return 0;
+        return;
     }
 
     let entries_ptr = unsafe { (tag_ptr as *const u8).add(mem::size_of::<MemoryMapTag>()) };
@@ -127,11 +153,9 @@ fn parse_memory_map(tag_ptr: *const u8, size: usize) -> u64 {
         let entry_ptr = unsafe { entries_ptr.add(i * entry_size) } as *const MemoryMapEntry;
         let entry = unsafe { &*entry_ptr };
         if entry.typ == 1 {
-            total = total.saturating_add(entry.len);
+            summary.push_region(entry.addr, entry.len);
         }
     }
-
-    total
 }
 
 const fn align_up(value: usize, align: usize) -> usize {

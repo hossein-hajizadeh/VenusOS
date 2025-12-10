@@ -5,13 +5,14 @@
 extern crate alloc;
 
 mod arch;
+mod bootinfo;
 mod drivers;
 mod kernel_core;
 mod libs;
 mod services;
 
 use core::{alloc::Layout, panic::PanicInfo};
-use kernel_core::memory::bump::BumpAllocator;
+use kernel_core::memory::{bump::BumpAllocator, init as memory_init};
 use kernel_core::scheduler;
 use services::console::ConsoleClient;
 use x86_64::instructions::interrupts;
@@ -20,23 +21,15 @@ use x86_64::instructions::interrupts;
 static GLOBAL_ALLOCATOR: BumpAllocator = BumpAllocator::new();
 
 #[no_mangle]
-pub extern "C" fn kmain(_multiboot_magic: u32, _multiboot_info_addr: u64) -> ! {
-    services::init_services().expect("failed to init core services");
-    let console = ConsoleClient::connect().expect("console service unavailable");
-    console.clear();
-    console.blink();
-    console.writeline("Booting VenusOS...");
+pub extern "C" fn kmain(multiboot_magic: u32, multiboot_info_addr: u64) -> ! {
+    let boot_summary = bootinfo::parse(multiboot_magic, multiboot_info_addr);
+    let _console = init_console();
     drivers::serial::init();
     trace_info!("[BOOT] VenusOS starting");
+    memory_init::log_boot_summary(&boot_summary);
     arch::x86_64::init();
-    drivers::keyboard::init();
-    scheduler::init();
-    drivers::timer::init();
-    interrupts::enable();
-    //prompt_for_username(&console);
-    scheduler::spawn(services::shell::start).expect("failed to create shell thread");
-    scheduler::spawn(services::shell::status_thread).expect("failed to create status thread");
-    scheduler::start();
+    memory_init::init(&boot_summary);
+    start_runtime();
 }
 
 #[panic_handler]
@@ -68,6 +61,25 @@ fn alloc_error(layout: Layout) -> ! {
             core::arch::asm!("hlt");
         }
     }
+}
+
+fn init_console() -> ConsoleClient {
+    services::init_services().expect("failed to init core services");
+    let console = ConsoleClient::connect().expect("console service unavailable");
+    console.clear();
+    console.blink();
+    console.writeline("Booting VenusOS...");
+    console
+}
+
+fn start_runtime() -> ! {
+    drivers::keyboard::init();
+    scheduler::init();
+    drivers::timer::init();
+    interrupts::enable();
+    scheduler::spawn(services::shell::start).expect("failed to create shell thread");
+    scheduler::spawn(services::shell::status_thread).expect("failed to create status thread");
+    scheduler::start();
 }
 
 fn prompt_for_username(console: &ConsoleClient) {

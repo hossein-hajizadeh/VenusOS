@@ -4,9 +4,9 @@ use core::{
     sync::atomic::{AtomicUsize, Ordering},
 };
 
-const HEAP_START: usize = 0x4444_0000;
-const HEAP_SIZE: usize = 1024 * 1024; // 1 MiB
-const HEAP_END: usize = HEAP_START + HEAP_SIZE;
+pub const HEAP_START: usize = 0x4444_0000;
+pub const HEAP_SIZE: usize = 1024 * 1024; // 1 MiB
+pub const HEAP_END: usize = HEAP_START + HEAP_SIZE;
 
 pub struct BumpAllocator {
     next: AtomicUsize,
