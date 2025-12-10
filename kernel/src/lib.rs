@@ -30,18 +30,13 @@ pub extern "C" fn kmain(_multiboot_magic: u32, _multiboot_info_addr: u64) -> ! {
     trace_info!("[BOOT] VenusOS starting");
     arch::x86_64::init();
     drivers::keyboard::init();
+    scheduler::init();
     drivers::timer::init();
     interrupts::enable();
     prompt_for_username(&console);
-    services::shell::start();
-    scheduler::init();
-
-    // فعلاً فقط با وقفهٔ تایمر بیدار می‌شویم
-    loop {
-        unsafe {
-            core::arch::asm!("hlt");
-        }
-    }
+    scheduler::spawn(services::shell::start).expect("failed to create shell thread");
+    scheduler::spawn(services::shell::status_thread).expect("failed to create status thread");
+    scheduler::start();
 }
 
 #[panic_handler]
