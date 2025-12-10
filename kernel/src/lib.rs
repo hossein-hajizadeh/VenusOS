@@ -4,6 +4,8 @@
 
 extern crate alloc;
 
+#[path = "../../apps/mod.rs"]
+mod apps;
 mod arch;
 mod bootinfo;
 mod drivers;

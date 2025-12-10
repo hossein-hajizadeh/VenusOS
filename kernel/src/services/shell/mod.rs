@@ -1,6 +1,6 @@
 use core::str;
 
-use crate::{arch, kernel_core::scheduler, services::console::ConsoleClient, trace_info};
+use crate::{apps, arch, kernel_core::scheduler, services::console::ConsoleClient, trace_info};
 
 pub fn start() {
     let console = ConsoleClient::connect().expect("console service not initialized");
@@ -17,8 +17,9 @@ pub fn start() {
 
         match command {
             "" => {}
-            "help" => console.writeline("Commands: help, about, clear, shutdown"),
+            "help" => console.writeline("Commands: help, about, mem_watch, clear, shutdown"),
             "about" => console.writeline("VenusOS prototype shell."),
+            "mem_watch" | "memwatch" => apps::mem_watch::run(),
             "clear" => console.clear(),
             "shutdown" | "poweroff" => {
                 console.writeline("Shutting down...");
