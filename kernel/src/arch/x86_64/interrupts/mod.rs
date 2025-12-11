@@ -3,6 +3,7 @@
 pub const APIC_TIMER_VECTOR: u8 = 32; // اولین وقفه قابل استفاده بعد از استثناها
 pub const KEYBOARD_VECTOR: u8 = APIC_TIMER_VECTOR + 1;
 pub const SERIAL_VECTOR: u8 = KEYBOARD_VECTOR + 1;
+pub const SYSCALL_VECTOR: u8 = 0x80;
 pub const SPURIOUS_VECTOR: u8 = 0xFF;
 pub const APIC_ERROR_VECTOR: u8 = 0xFE;
 

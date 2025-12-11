@@ -4,15 +4,17 @@ use x86_64::{
     instructions::hlt,
     registers::control::Cr2,
     structures::idt::{InterruptDescriptorTable, InterruptStackFrame, PageFaultErrorCode},
+    PrivilegeLevel, VirtAddr,
 };
 
 use crate::{
     arch::x86_64::{
         apic::local_apic,
         gdt::DF_IST,
-        interrupts::{InterruptIndex, APIC_ERROR_VECTOR, SPURIOUS_VECTOR},
+        interrupts::{InterruptIndex, APIC_ERROR_VECTOR, SPURIOUS_VECTOR, SYSCALL_VECTOR},
     },
     drivers::{keyboard, serial, timer},
+    kernel_core::syscall::{self, SyscallArgs},
     trace_error, trace_info,
 };
 
@@ -81,6 +83,33 @@ extern "x86-interrupt" fn apic_error(_stack: InterruptStackFrame) {
     local_apic::eoi();
 }
 
+extern "C" {
+    fn syscall_int80_stub();
+}
+
+#[repr(C)]
+struct SavedRegisters {
+    r11: u64,
+    r10: u64,
+    r9: u64,
+    r8: u64,
+    rdi: u64,
+    rsi: u64,
+    rdx: u64,
+    rcx: u64,
+    rbx: u64,
+    rax: u64,
+}
+
+#[no_mangle]
+extern "C" fn syscall_int80_handler(regs: *mut SavedRegisters) -> u64 {
+    let regs = unsafe { &mut *regs };
+    let args = SyscallArgs::new(
+        regs.rax, regs.rbx, regs.rcx, regs.rdx, regs.rsi, regs.rdi, regs.r8,
+    );
+    syscall::handle(&args).encode()
+}
+
 pub fn init() {
     unsafe {
         IDT.divide_error.set_handler_fn(no_err);
@@ -113,6 +142,9 @@ pub fn init() {
         IDT[InterruptIndex::Serial.as_usize()].set_handler_fn(serial_irq);
         IDT[InterruptIndex::Spurious.as_usize()].set_handler_fn(spurious);
         IDT[APIC_ERROR_VECTOR as usize].set_handler_fn(apic_error);
+        IDT[SYSCALL_VECTOR as usize]
+            .set_handler_addr(VirtAddr::new(syscall_int80_stub as *const () as u64))
+            .set_privilege_level(PrivilegeLevel::Ring3);
 
         IDT.load();
     }

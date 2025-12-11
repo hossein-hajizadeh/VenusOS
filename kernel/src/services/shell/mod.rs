@@ -17,9 +17,12 @@ pub fn start() {
 
         match command {
             "" => {}
-            "help" => console.writeline("Commands: help, about, mem_watch, clear, shutdown"),
+            "help" => {
+                console.writeline("Commands: help, about, mem_watch, sys_demo, clear, shutdown")
+            }
             "about" => console.writeline("VenusOS prototype shell."),
             "mem_watch" | "memwatch" => apps::mem_watch::run(),
+            "sys_demo" | "syscall_demo" => apps::syscall_demo::run(),
             "clear" => console.clear(),
             "shutdown" | "poweroff" => {
                 console.writeline("Shutting down...");
