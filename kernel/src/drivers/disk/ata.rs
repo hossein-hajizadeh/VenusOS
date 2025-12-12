@@ -20,6 +20,7 @@ const REG_ALT_STATUS: u16 = ATA_PRIMARY_CTRL;
 
 const CMD_IDENTIFY: u8 = 0xEC;
 const CMD_READ_SECTORS: u8 = 0x20;
+const CMD_WRITE_SECTORS: u8 = 0x30;
 
 const STATUS_ERR: u8 = 0x01;
 const STATUS_DRQ: u8 = 0x08;
@@ -107,6 +108,37 @@ pub fn read_sector(lba: u32, buffer: &mut [u8]) -> Result<(), DiskError> {
                 chunk[1] = (word >> 8) as u8;
             }
         }
+    }
+
+    Ok(())
+}
+
+pub fn write_sector(lba: u32, buffer: &[u8]) -> Result<(), DiskError> {
+    if !DEVICE_READY.load(Ordering::Acquire) {
+        return Err(DiskError::NotInitialized);
+    }
+    if buffer.len() < SECTOR_SIZE {
+        return Err(DiskError::BufferTooSmall);
+    }
+
+    unsafe {
+        wait_not_busy()?;
+        Port::<u8>::new(REG_DRIVE_HEAD).write(0xE0 | ((lba >> 24) as u8 & 0x0F));
+        io_delay();
+        Port::<u8>::new(REG_SECTOR_COUNT).write(1);
+        Port::<u8>::new(REG_LBA_LOW).write(lba as u8);
+        Port::<u8>::new(REG_LBA_MID).write((lba >> 8) as u8);
+        Port::<u8>::new(REG_LBA_HIGH).write((lba >> 16) as u8);
+        Port::<u8>::new(REG_COMMAND_STATUS).write(CMD_WRITE_SECTORS);
+        wait_data_ready()?;
+
+        let mut data_port = Port::<u16>::new(REG_DATA);
+        for chunk in buffer[..SECTOR_SIZE].chunks(2) {
+            let lo = chunk[0] as u16;
+            let hi = if chunk.len() > 1 { chunk[1] as u16 } else { 0 };
+            data_port.write((hi << 8) | lo);
+        }
+        wait_not_busy()?;
     }
 
     Ok(())

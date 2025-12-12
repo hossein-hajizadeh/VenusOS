@@ -4,4 +4,4 @@
 
 mod ata;
 
-pub use ata::{init, is_ready, read_sector, self_test, DiskError, SECTOR_SIZE};
+pub use ata::{init, is_ready, read_sector, self_test, write_sector, DiskError, SECTOR_SIZE};

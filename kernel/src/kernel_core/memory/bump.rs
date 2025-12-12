@@ -4,9 +4,10 @@ use core::{
     sync::atomic::{AtomicUsize, Ordering},
 };
 
-pub const HEAP_START: usize = 0x4444_0000;
 pub const HEAP_SIZE: usize = 1024 * 1024; // 1 MiB
-pub const HEAP_END: usize = HEAP_START + HEAP_SIZE;
+
+#[link_section = ".bss.heap"]
+static mut HEAP: [u8; HEAP_SIZE] = [0; HEAP_SIZE];
 
 pub struct BumpAllocator {
     next: AtomicUsize,
@@ -15,21 +16,30 @@ pub struct BumpAllocator {
 impl BumpAllocator {
     pub const fn new() -> Self {
         Self {
-            next: AtomicUsize::new(HEAP_START),
+            next: AtomicUsize::new(0),
         }
+    }
+
+    fn heap_base(&self) -> usize {
+        unsafe { HEAP.as_ptr() as usize }
+    }
+
+    fn heap_end(&self) -> usize {
+        self.heap_base() + HEAP_SIZE
     }
 }
 
 unsafe impl GlobalAlloc for BumpAllocator {
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
         let mut current = self.next.load(Ordering::Relaxed);
+        let limit = HEAP_SIZE;
         loop {
             let aligned = align_up(current, layout.align());
             let alloc_end = match aligned.checked_add(layout.size()) {
                 Some(end) => end,
                 None => return null_mut(),
             };
-            if alloc_end > HEAP_END {
+            if alloc_end > limit {
                 return null_mut();
             }
             match self.next.compare_exchange(
@@ -38,7 +48,7 @@ unsafe impl GlobalAlloc for BumpAllocator {
                 Ordering::SeqCst,
                 Ordering::Relaxed,
             ) {
-                Ok(_) => return aligned as *mut u8,
+                Ok(_) => return (self.heap_base() + aligned) as *mut u8,
                 Err(next) => current = next,
             }
         }
@@ -54,3 +64,7 @@ const fn align_up(addr: usize, align: usize) -> usize {
 }
 
 pub fn init_heap() {}
+
+pub fn heap_end_addr() -> usize {
+    unsafe { HEAP.as_ptr() as usize + HEAP_SIZE }
+}

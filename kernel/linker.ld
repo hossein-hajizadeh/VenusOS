@@ -19,5 +19,6 @@ SECTIONS {
     .bss : {
         *(.bss*)
         *(COMMON)
+        *(.bss.heap*)
     }
 }

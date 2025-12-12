@@ -37,7 +37,7 @@ pub fn init(summary: &BootSummary) {
         return;
     }
 
-    let reserved = bump::HEAP_END as u64;
+    let reserved = bump::heap_end_addr() as u64;
     {
         let mut frame_alloc = FRAME_ALLOCATOR.lock();
         frame_alloc.bootstrap_from(summary, reserved);

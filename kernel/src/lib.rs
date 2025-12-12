@@ -1,6 +1,14 @@
 #![no_std]
 #![no_main]
 #![feature(abi_x86_interrupt, alloc_error_handler)]
+#![allow(
+    dead_code,
+    unused_imports,
+    unused_mut,
+    unused_parens,
+    function_casts_as_integer,
+    static_mut_refs
+)]
 
 extern crate alloc;
 
@@ -9,6 +17,7 @@ mod apps;
 mod arch;
 mod bootinfo;
 mod drivers;
+mod fs;
 mod kernel_core;
 mod libs;
 mod services;
@@ -25,7 +34,7 @@ static GLOBAL_ALLOCATOR: BumpAllocator = BumpAllocator::new();
 #[no_mangle]
 pub extern "C" fn kmain(multiboot_magic: u32, multiboot_info_addr: u64) -> ! {
     drivers::serial::init();
-    trace_info!("[BOOT] VenusOS init start.");
+    trace_info!("[BOOT] VenusOS init start v2.");
 
     let boot_summary = bootinfo::parse(multiboot_magic, multiboot_info_addr);
     let _console = init_console();
@@ -82,6 +91,7 @@ fn start_runtime() -> ! {
     drivers::timer::init();
     drivers::disk::init();
     drivers::disk::self_test();
+    fs::simple::init();
     interrupts::enable();
     scheduler::spawn(services::shell::start).expect("failed to create shell thread");
     scheduler::spawn(services::shell::status_thread).expect("failed to create status thread");

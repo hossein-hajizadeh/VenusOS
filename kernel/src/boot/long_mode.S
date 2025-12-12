@@ -22,10 +22,10 @@ _start:
     movl $p4_table, %eax
     movl %eax, %cr3
 
-    # Enable Long Mode via EFER.LME
+    # Enable Long Mode + NX bit via EFER
     movl $MSR_EFER, %ecx
     rdmsr
-    orl $0x00000100, %eax
+    orl $0x00000900, %eax
     wrmsr
 
     # Enable paging (CR0.PG) and ensure protection (CR0.PE)
