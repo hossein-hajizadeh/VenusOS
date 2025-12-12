@@ -61,11 +61,12 @@ pub fn init() -> ServiceResult<()> {
 
 pub(super) fn service_handle() -> Option<ServiceHandle> {
     let id = SERVICE_ID.load(Ordering::Acquire);
-    if id == 0 {
-        None
-    } else {
-        Some(ServiceHandle::new(ServiceId::new(id)))
+    if id != 0 {
+        return Some(ServiceHandle::new(ServiceId::new(id)));
     }
+    let handle = ipc::find_service(SERVICE_NAME)?;
+    SERVICE_ID.store(handle.id().raw(), Ordering::Release);
+    Some(handle)
 }
 
 fn handle_console_message(message: ServiceMessage<'_>) -> ServiceResult<ServiceResponse<'_>> {

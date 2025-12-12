@@ -3,7 +3,12 @@ use core::{
     sync::atomic::{AtomicBool, AtomicU64, Ordering},
 };
 
-use x86_64::instructions::{hlt, interrupts};
+use x86_64::{
+    instructions::{hlt, interrupts},
+    registers::control::Cr3,
+};
+
+use crate::kernel_core::process::AddressSpace;
 
 const MAX_TASKS: usize = 8;
 const STACK_SIZE: usize = 0x4000;
@@ -38,6 +43,7 @@ struct Task {
     entry: ThreadFn,
     state: TaskState,
     wake_tick: Option<u64>,
+    address_space: AddressSpace,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -60,7 +66,11 @@ pub fn init() {
 }
 
 pub fn spawn(entry: ThreadFn) -> Result<TaskId, SpawnError> {
-    interrupts::without_interrupts(|| spawn_task(entry))
+    spawn_in(entry, AddressSpace::kernel())
+}
+
+pub fn spawn_in(entry: ThreadFn, address_space: AddressSpace) -> Result<TaskId, SpawnError> {
+    interrupts::without_interrupts(|| spawn_task(entry, address_space))
 }
 
 pub fn start() -> ! {
@@ -260,7 +270,7 @@ unsafe fn wake_expired_tasks(now: u64) {
     }
 }
 
-fn spawn_task(entry: ThreadFn) -> Result<TaskId, SpawnError> {
+fn spawn_task(entry: ThreadFn, address_space: AddressSpace) -> Result<TaskId, SpawnError> {
     let slot = allocate_slot().ok_or(SpawnError::NoSlots)?;
     let stack_ptr = unsafe { prepare_stack(slot) };
     let task = Task {
@@ -269,6 +279,7 @@ fn spawn_task(entry: ThreadFn) -> Result<TaskId, SpawnError> {
         entry,
         state: TaskState::Ready,
         wake_tick: None,
+        address_space,
     };
     unsafe {
         TASKS[slot] = Some(task);
@@ -281,7 +292,7 @@ fn spawn_task(entry: ThreadFn) -> Result<TaskId, SpawnError> {
 }
 
 fn spawn_idle() -> Result<TaskId, SpawnError> {
-    spawn_task(idle_thread)
+    spawn_task(idle_thread, AddressSpace::kernel())
 }
 
 fn idle_thread() {
@@ -327,6 +338,7 @@ unsafe fn prepare_stack(slot: usize) -> u64 {
 unsafe fn switch_to(prev: Option<usize>, next: usize) {
     let next_stack = {
         let task = TASKS[next].as_mut().expect("next task missing");
+        activate_address_space(task.address_space);
         task.state = TaskState::Running;
         task.wake_tick = None;
         task.stack_ptr
@@ -342,6 +354,16 @@ unsafe fn switch_to(prev: Option<usize>, next: usize) {
 
     CURRENT_TASK = Some(next);
     context::switch(prev_storage, next_stack);
+}
+
+fn activate_address_space(space: AddressSpace) {
+    let (current, flags) = Cr3::read();
+    let target = space.cr3_frame();
+    if current != target {
+        unsafe {
+            Cr3::write(target, flags);
+        }
+    }
 }
 
 extern "C" fn thread_trampoline() -> ! {

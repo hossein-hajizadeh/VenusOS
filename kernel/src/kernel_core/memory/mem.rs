@@ -87,6 +87,10 @@ pub fn translate(addr: u64) -> Option<PhysAddr> {
         .and_then(|mapper| mapper.translate_addr(VirtAddr::new(addr)))
 }
 
+pub fn allocate_frame() -> Option<PhysFrame> {
+    FRAME_ALLOCATOR.lock().allocate_frame()
+}
+
 pub fn remaining_frames() -> u64 {
     FRAME_ALLOCATOR.lock().remaining_frames()
 }
