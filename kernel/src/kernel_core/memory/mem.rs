@@ -1,4 +1,7 @@
-use core::sync::atomic::{AtomicBool, Ordering};
+use core::{
+    ptr,
+    sync::atomic::{AtomicBool, Ordering},
+};
 
 use spin::Mutex;
 use x86_64::{
@@ -93,6 +96,44 @@ pub fn allocate_frame() -> Option<PhysFrame> {
 
 pub fn remaining_frames() -> u64 {
     FRAME_ALLOCATOR.lock().remaining_frames()
+}
+
+pub fn zero_frame(frame: PhysFrame) {
+    unsafe {
+        ptr::write_bytes(
+            frame.start_address().as_u64() as *mut u8,
+            0,
+            Size4KiB::SIZE as usize,
+        );
+    }
+}
+
+pub fn map_frame_in_space(
+    root: PhysFrame,
+    virt_addr: u64,
+    frame: PhysFrame,
+    flags: PageTableFlags,
+) -> Result<(), VmError> {
+    ensure_page_aligned(virt_addr)?;
+    unsafe {
+        with_mapper(root, |mapper, allocator| {
+            map_internal(mapper, allocator, virt_addr, frame, flags)
+        })
+    }
+}
+
+unsafe fn with_mapper<R>(
+    root: PhysFrame,
+    f: impl FnOnce(&mut OffsetPageTable<'static>, &mut SimpleFrameAllocator) -> R,
+) -> R {
+    let table = root_table_from_frame(root);
+    let mut mapper = OffsetPageTable::new(table, VirtAddr::new(0));
+    let mut allocator = FRAME_ALLOCATOR.lock();
+    f(&mut mapper, &mut *allocator)
+}
+
+unsafe fn root_table_from_frame(frame: PhysFrame) -> &'static mut PageTable {
+    &mut *(frame.start_address().as_u64() as *mut PageTable)
 }
 
 fn map_internal(

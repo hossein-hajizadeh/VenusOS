@@ -92,7 +92,11 @@ fn start_runtime() -> ! {
     drivers::disk::init();
     drivers::disk::self_test();
     fs::simple::init();
+    trace_info!("[BOOT] VenusOS starting1");
+
     interrupts::enable();
+    trace_info!("[BOOT] VenusOS starting1");
+
     scheduler::spawn(services::shell::start).expect("failed to create shell thread");
     scheduler::spawn(services::shell::status_thread).expect("failed to create status thread");
     scheduler::start();
