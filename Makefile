@@ -5,6 +5,8 @@ KERNEL_ELF    = $(BUILD_DIR)/$(TARGET_TRIPLE)/release/kernel.elf
 KERNEL_DEBUG  = $(KERNEL_ELF).debug
 LINKER_SCRIPT = kernel/linker.ld
 OBJCOPY       ?= llvm-objcopy
+DISK_IMG     ?= disk.img
+DISK_SIZE    ?= 64M
 
 BOOT_SRCS    = kernel/src/boot/multiboot2_header.S \
                kernel/src/boot/long_mode.S
@@ -32,8 +34,11 @@ iso: build $(KERNEL_ELF)
 	cp boot/grub.cfg iso_root/boot/grub/grub.cfg
 	grub-mkrescue -o VenusOS.iso iso_root
 
-run: iso
-	qemu-system-x86_64 -cdrom VenusOS.iso -serial stdio -m 512M
+run: iso $(DISK_IMG)
+	qemu-system-x86_64 -cdrom VenusOS.iso -drive format=raw,file=$(DISK_IMG),if=ide -serial stdio -m 512M
+
+$(DISK_IMG):
+	qemu-img create -f raw $(DISK_IMG) $(DISK_SIZE)
 
 clean:
 	cargo clean

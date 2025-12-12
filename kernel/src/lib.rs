@@ -24,11 +24,13 @@ static GLOBAL_ALLOCATOR: BumpAllocator = BumpAllocator::new();
 
 #[no_mangle]
 pub extern "C" fn kmain(multiboot_magic: u32, multiboot_info_addr: u64) -> ! {
+    drivers::serial::init();
+    trace_info!("[BOOT] VenusOS init start.");
+
     let boot_summary = bootinfo::parse(multiboot_magic, multiboot_info_addr);
     let _console = init_console();
-    drivers::serial::init();
     trace_info!("[BOOT] VenusOS starting");
-    memory_init::log_boot_summary(&boot_summary);
+    //memory_init::log_boot_summary(&boot_summary);
     arch::x86_64::init();
     memory_init::init(&boot_summary);
     start_runtime();
@@ -78,6 +80,8 @@ fn start_runtime() -> ! {
     drivers::keyboard::init();
     scheduler::init();
     drivers::timer::init();
+    drivers::disk::init();
+    drivers::disk::self_test();
     interrupts::enable();
     scheduler::spawn(services::shell::start).expect("failed to create shell thread");
     scheduler::spawn(services::shell::status_thread).expect("failed to create status thread");
