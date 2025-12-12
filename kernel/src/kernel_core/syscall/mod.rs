@@ -1,6 +1,10 @@
+use alloc::vec::Vec;
 use core::{slice, str};
 
-use crate::services::console::{self, ConsoleClient};
+use crate::{
+    fs,
+    services::console::{self, ConsoleClient},
+};
 
 /// Register snapshot for یک فراخوانی `int 0x80`.
 /// قرارداد: `rax` شمارهٔ فراخوانی، `rbx` تا `r8` شش آرگومان متوالی.
@@ -45,6 +49,12 @@ pub enum SyscallNumber {
     /// `rbx` = اشاره‌گر، `rcx` = طول
     ConsoleWriteLine = 2,
     ConsoleClear = 3,
+    /// `rbx`=name ptr `rcx`=name len `rdx`=data ptr `rsi`=data len
+    FsWrite = 10,
+    /// `rbx`=name ptr `rcx`=name len `rdx`=buffer ptr `rsi`=buffer len
+    FsRead = 11,
+    /// `rbx`=name ptr `rcx`=name len
+    FsDelete = 12,
 }
 
 impl SyscallNumber {
@@ -53,6 +63,9 @@ impl SyscallNumber {
             x if x == Self::ConsoleWrite as u64 => Some(Self::ConsoleWrite),
             x if x == Self::ConsoleWriteLine as u64 => Some(Self::ConsoleWriteLine),
             x if x == Self::ConsoleClear as u64 => Some(Self::ConsoleClear),
+            x if x == Self::FsWrite as u64 => Some(Self::FsWrite),
+            x if x == Self::FsRead as u64 => Some(Self::FsRead),
+            x if x == Self::FsDelete as u64 => Some(Self::FsDelete),
             _ => None,
         }
     }
@@ -81,6 +94,12 @@ pub enum SyscallError {
     ServiceUnavailable,
     InvalidPointer,
     InvalidString,
+    BufferTooSmall,
+    Io,
+    FsNotFound,
+    FsDirectoryFull,
+    FsNameTooLong,
+    FsNotInitialized,
 }
 
 impl SyscallError {
@@ -92,6 +111,12 @@ impl SyscallError {
             SyscallError::ServiceUnavailable => -5,
             SyscallError::InvalidPointer => -14,
             SyscallError::InvalidString => -22,
+            SyscallError::BufferTooSmall => -75,
+            SyscallError::Io => -5,
+            SyscallError::FsNotFound => -2,
+            SyscallError::FsDirectoryFull => -28,
+            SyscallError::FsNameTooLong => -36,
+            SyscallError::FsNotInitialized => -6,
         };
         code as u64
     }
@@ -106,6 +131,9 @@ pub fn handle(args: &SyscallArgs) -> SyscallReturn {
         SyscallNumber::ConsoleWrite => handle_console_write(args, false),
         SyscallNumber::ConsoleWriteLine => handle_console_write(args, true),
         SyscallNumber::ConsoleClear => handle_console_clear(),
+        SyscallNumber::FsWrite => handle_fs_write(args),
+        SyscallNumber::FsRead => handle_fs_read(args),
+        SyscallNumber::FsDelete => handle_fs_delete(args),
     }
 }
 
@@ -143,6 +171,59 @@ fn handle_console_clear() -> SyscallReturn {
     SyscallReturn::Value(0)
 }
 
+fn handle_fs_write(args: &SyscallArgs) -> SyscallReturn {
+    let name = match unsafe { str_from_raw(args.arg0, args.arg1 as usize) } {
+        Ok(text) => text,
+        Err(err) => return SyscallReturn::Error(err),
+    };
+    let data = match unsafe { bytes_from_raw(args.arg2, args.arg3 as usize) } {
+        Ok(bytes) => bytes,
+        Err(err) => return SyscallReturn::Error(err),
+    };
+
+    match fs::simple::write_file(name, data) {
+        Ok(()) => SyscallReturn::Value(data.len() as u64),
+        Err(err) => SyscallReturn::Error(map_fs_error(err)),
+    }
+}
+
+fn handle_fs_read(args: &SyscallArgs) -> SyscallReturn {
+    let name = match unsafe { str_from_raw(args.arg0, args.arg1 as usize) } {
+        Ok(text) => text,
+        Err(err) => return SyscallReturn::Error(err),
+    };
+    let buffer = match unsafe { bytes_from_raw_mut(args.arg2, args.arg3 as usize) } {
+        Ok(bytes) => bytes,
+        Err(err) => return SyscallReturn::Error(err),
+    };
+    if buffer.is_empty() {
+        return SyscallReturn::Error(SyscallError::BufferTooSmall);
+    }
+
+    let mut data = Vec::new();
+    match fs::simple::read_file(name, &mut data) {
+        Ok(()) => {
+            if data.len() > buffer.len() {
+                return SyscallReturn::Error(SyscallError::BufferTooSmall);
+            }
+            buffer[..data.len()].copy_from_slice(&data);
+            SyscallReturn::Value(data.len() as u64)
+        }
+        Err(err) => SyscallReturn::Error(map_fs_error(err)),
+    }
+}
+
+fn handle_fs_delete(args: &SyscallArgs) -> SyscallReturn {
+    let name = match unsafe { str_from_raw(args.arg0, args.arg1 as usize) } {
+        Ok(text) => text,
+        Err(err) => return SyscallReturn::Error(err),
+    };
+    match fs::simple::delete_file(name) {
+        Ok(()) => SyscallReturn::Value(0),
+        Err(err) => SyscallReturn::Error(map_fs_error(err)),
+    }
+}
+
 fn console_client() -> Result<ConsoleClient, SyscallError> {
     console::client().ok_or(SyscallError::ServiceUnavailable)
 }
@@ -153,4 +234,29 @@ unsafe fn str_from_raw<'a>(ptr: u64, len: usize) -> Result<&'a str, SyscallError
     }
     let bytes = slice::from_raw_parts(ptr as *const u8, len);
     str::from_utf8(bytes).map_err(|_| SyscallError::InvalidString)
+}
+
+unsafe fn bytes_from_raw<'a>(ptr: u64, len: usize) -> Result<&'a [u8], SyscallError> {
+    if ptr == 0 && len > 0 {
+        return Err(SyscallError::InvalidPointer);
+    }
+    Ok(slice::from_raw_parts(ptr as *const u8, len))
+}
+
+unsafe fn bytes_from_raw_mut<'a>(ptr: u64, len: usize) -> Result<&'a mut [u8], SyscallError> {
+    if ptr == 0 && len > 0 {
+        return Err(SyscallError::InvalidPointer);
+    }
+    Ok(slice::from_raw_parts_mut(ptr as *mut u8, len))
+}
+
+fn map_fs_error(err: fs::simple::FsError) -> SyscallError {
+    use fs::simple::FsError::*;
+    match err {
+        Disk(_) => SyscallError::Io,
+        NameTooLong => SyscallError::FsNameTooLong,
+        NotFound => SyscallError::FsNotFound,
+        DirectoryFull => SyscallError::FsDirectoryFull,
+        NotInitialized => SyscallError::FsNotInitialized,
+    }
 }

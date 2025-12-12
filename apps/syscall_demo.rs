@@ -1,10 +1,13 @@
-use core::arch::asm;
+use core::{arch::asm, str};
 
 use crate::trace_info;
 
 const SYSCALL_WRITE: u64 = 1;
 const SYSCALL_WRITE_LINE: u64 = 2;
 const SYSCALL_CLEAR: u64 = 3;
+const SYSCALL_FS_WRITE: u64 = 10;
+const SYSCALL_FS_READ: u64 = 11;
+const SYSCALL_FS_DELETE: u64 = 12;
 
 pub fn run() {
     trace_info!("[DEMO] syscall_demo invoked");
@@ -20,6 +23,31 @@ pub fn run() {
             trace_info!("[DEMO] write failed with code {}", err);
         }
     }
+
+    let fname = "sys_demo.txt";
+    let body = "venusfs via syscall!";
+    match syscall_fs_write(fname, body.as_bytes()) {
+        Ok(len) => {
+            let _ = syscall_write_line("[syscall_demo] fs_write ok");
+            let mut buffer = [0u8; 64];
+            match syscall_fs_read(fname, &mut buffer) {
+                Ok(read_len) => {
+                    let msg = match str::from_utf8(&buffer[..read_len]) {
+                        Ok(text) => text,
+                        Err(_) => "<binary data>",
+                    };
+                    let _ = syscall_write_line("[syscall_demo] read back:");
+                    let _ = syscall_write_line(msg);
+                }
+                Err(err) => {
+                    trace_info!("[DEMO] fs_read failed {}", err);
+                }
+            }
+            trace_info!("[DEMO] wrote {} bytes via syscall", len);
+        }
+        Err(err) => trace_info!("[DEMO] fs_write failed with code {}", err),
+    }
+    let _ = syscall_fs_delete(fname);
 }
 
 fn syscall_write(text: &str) -> Result<usize, i64> {
@@ -37,6 +65,45 @@ fn syscall_clear() -> Result<(), i64> {
 fn syscall_string(number: u64, text: &str) -> Result<usize, i64> {
     let ret = syscall_invoke(number, text.as_ptr() as u64, text.len() as u64, 0, 0, 0, 0)?;
     Ok(ret as usize)
+}
+
+fn syscall_fs_write(name: &str, data: &[u8]) -> Result<usize, i64> {
+    syscall_invoke(
+        SYSCALL_FS_WRITE,
+        name.as_ptr() as u64,
+        name.len() as u64,
+        data.as_ptr() as u64,
+        data.len() as u64,
+        0,
+        0,
+    )
+    .map(|v| v as usize)
+}
+
+fn syscall_fs_read(name: &str, buffer: &mut [u8]) -> Result<usize, i64> {
+    syscall_invoke(
+        SYSCALL_FS_READ,
+        name.as_ptr() as u64,
+        name.len() as u64,
+        buffer.as_mut_ptr() as u64,
+        buffer.len() as u64,
+        0,
+        0,
+    )
+    .map(|v| v as usize)
+}
+
+fn syscall_fs_delete(name: &str) -> Result<(), i64> {
+    syscall_invoke(
+        SYSCALL_FS_DELETE,
+        name.as_ptr() as u64,
+        name.len() as u64,
+        0,
+        0,
+        0,
+        0,
+    )
+    .map(|_| ())
 }
 
 fn syscall_invoke(
