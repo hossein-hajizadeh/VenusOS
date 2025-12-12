@@ -2,7 +2,9 @@ TARGET_TRIPLE = x86_64-unknown-none
 BUILD_DIR    ?= target
 KERNEL_LIB    = $(BUILD_DIR)/$(TARGET_TRIPLE)/release/libkernel.a
 KERNEL_ELF    = $(BUILD_DIR)/$(TARGET_TRIPLE)/release/kernel.elf
+KERNEL_DEBUG  = $(KERNEL_ELF).debug
 LINKER_SCRIPT = kernel/linker.ld
+OBJCOPY       ?= llvm-objcopy
 
 BOOT_SRCS    = kernel/src/boot/multiboot2_header.S \
                kernel/src/boot/long_mode.S
@@ -19,6 +21,9 @@ $(BUILD_DIR)/boot/%.o: kernel/src/boot/%.S
 
 $(KERNEL_ELF): $(KERNEL_LIB) $(BOOT_OBJS) $(LINKER_SCRIPT)
 	ld -m elf_x86_64 -T $(LINKER_SCRIPT) -nostdlib -o $(KERNEL_ELF) $(BOOT_OBJS) $(KERNEL_LIB)
+	$(OBJCOPY) --only-keep-debug $(KERNEL_ELF) $(KERNEL_DEBUG)
+	$(OBJCOPY) --strip-unneeded $(KERNEL_ELF)
+	$(OBJCOPY) --add-gnu-debuglink=$(KERNEL_DEBUG) $(KERNEL_ELF)
 
 iso: build $(KERNEL_ELF)
 	rm -rf iso_root
