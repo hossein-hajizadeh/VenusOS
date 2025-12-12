@@ -15,7 +15,6 @@ const ENTRY_SIZE: usize = 32;
 const DIRECTORY_ENTRIES: usize = (DIR_BUFFER_LEN / ENTRY_SIZE);
 const SIGNATURE: &[u8; 8] = b"VENUSFS\0";
 const VERSION: u32 = 1;
-const AUTO_FORMAT_ON_BOOT: bool = true;
 
 static INITIALIZED: AtomicBool = AtomicBool::new(false);
 
@@ -88,11 +87,7 @@ impl From<disk::DiskError> for FsError {
 }
 
 pub fn init() {
-    let result = if AUTO_FORMAT_ON_BOOT {
-        format()
-    } else {
-        mount_or_format()
-    };
+    let result = mount_or_format();
     match result {
         Ok(()) => {
             trace_info!("[FS] venusfs ready");
@@ -214,11 +209,15 @@ pub fn format() -> Result<(), FsError> {
 }
 
 fn mount_or_format() -> Result<(), FsError> {
-    if load_superblock().is_err() {
-        format()?;
+    match load_superblock() {
+        Ok(()) => {
+            load_directory()?;
+            INITIALIZED.store(true, Ordering::Release);
+            Ok(())
+        }
+        Err(FsError::NotFound) => format(),
+        Err(err) => Err(err),
     }
-    load_directory()?;
-    Ok(())
 }
 
 fn ensure_ready() -> Result<(), FsError> {
