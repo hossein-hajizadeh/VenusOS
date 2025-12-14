@@ -1,7 +1,5 @@
-
-
 //! VenusOS Scheduler - Modular Implementation
-//! 
+//!
 //! This module has been refactored into separate modules for better organization:
 //! - task.rs: Task structures and management
 //! - queue.rs: Ready queue implementation
@@ -12,16 +10,16 @@
 
 use crate::trace_info;
 
-pub mod task;
 pub mod queue;
-pub mod spawn;
 pub mod schedule;
+pub mod spawn;
+pub mod task;
 pub mod timer;
 
 // Re-export public API
-pub use task::{TaskState, TaskId, Task, ThreadFn, TaskInfo};
 pub use queue::ReadyQueue;
-pub use spawn::{spawn, spawn_in, SpawnError, get_task, get_task_mut};
+pub use spawn::{get_task, get_task_mut, spawn, spawn_in, SpawnError};
+pub use task::{Task, TaskId, TaskInfo, TaskState, ThreadFn};
 
 // Constants
 pub const MAX_TASKS: usize = 8;
@@ -30,7 +28,7 @@ pub const STACK_SIZE: usize = 0x4000;
 /// Initialize the scheduler
 pub fn init() {
     timer::init();
-    
+
     // Spawn idle task
     if let Err(e) = spawn::spawn_idle() {
         panic!("scheduler: failed to create idle task: {:?}", e);
@@ -40,19 +38,19 @@ pub fn init() {
 /// Start the scheduler (never returns)
 pub fn start() -> ! {
     spawn::mark_started();
-    
+
     x86_64::instructions::interrupts::without_interrupts(|| {
         if ready_queue().lock().is_empty() {
             panic!("scheduler: no tasks to run");
         }
-        
+
         if let Some(next_id) = ready_queue().lock().pop() {
             schedule::switch_to(None, next_id);
         } else {
             panic!("scheduler: empty ready queue");
         }
     });
-    
+
     unreachable!("scheduler::start returned");
 }
 
@@ -99,7 +97,7 @@ pub fn preempt() {
 /// Finish the current task (never returns)
 pub fn finish_current() -> ! {
     use x86_64::instructions::interrupts;
-    
+
     interrupts::without_interrupts(|| {
         if let Some(id) = spawn::current_task_slot() {
             if let Some(task) = spawn::get_task_mut(id) {
@@ -108,7 +106,7 @@ pub fn finish_current() -> ! {
         }
         schedule::schedule(false);
     });
-    
+
     loop {
         unsafe {
             core::arch::asm!("hlt");
@@ -149,7 +147,7 @@ pub fn boot_stack() -> *mut u64 {
 /// Get current task info for debugging
 pub fn get_all_tasks() -> alloc::vec::Vec<TaskInfo> {
     let mut tasks = alloc::vec::Vec::new();
-    
+
     use x86_64::instructions::interrupts;
     interrupts::without_interrupts(|| {
         for idx in 0..MAX_TASKS {
@@ -164,14 +162,14 @@ pub fn get_all_tasks() -> alloc::vec::Vec<TaskInfo> {
             }
         }
     });
-    
+
     tasks
 }
 
 /// Kill a task by process ID
 pub fn kill_task_by_pid(pid: u16) {
     use x86_64::instructions::interrupts;
-    
+
     interrupts::without_interrupts(|| {
         for idx in 0..MAX_TASKS {
             if let Some(task) = unsafe { spawn::get_task_mut(idx) } {
