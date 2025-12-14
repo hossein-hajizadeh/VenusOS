@@ -1,6 +1,8 @@
 use crate::{arch, kernel_core::scheduler, services::console::ConsoleClient, trace_info};
+use alloc::vec::Vec;
 use core::str;
 
+mod debug_commands;
 mod fs_commands;
 mod status_bar;
 mod test_commands;
@@ -27,7 +29,7 @@ pub fn start() {
                 "" => {}
 
                 "help" => console.write_line(
-                    "Commands: help, about, mem_watch, sys_demo, test_exit, hello, test_user_space, clear, shutdown, fs ...",
+                    "Commands: help, about, mem_watch, sys_demo, test_exit, hello, test_user_space, clear, shutdown, mem_test, page_table, memory_map, fs ...",
                 ),
                 "about" => console.write_line("VenusOS prototype shell."),
                 // "mem_watch" | "memwatch" => apps::mem_watch::run(),
@@ -41,6 +43,10 @@ pub fn start() {
                     console.write_line("Shutting down...");
                     trace_info!("[SHELL] shutdown requested");
                     arch::shutdown();
+                }
+                cmd if cmd.starts_with("mem_test ") || cmd.starts_with("page_table ") || cmd.starts_with("memory_map ") => {
+                    let parts: Vec<&str> = command.split_whitespace().collect();
+                    debug_commands::handle_memory_command(&console, &parts);
                 }
                 _ => console.writeline("Unknown command."),
             }

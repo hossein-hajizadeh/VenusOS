@@ -1,7 +1,7 @@
 use crate::{
     kernel_core::{process::user_processes, scheduler},
     services::console::ConsoleClient,
-    trace_info,
+    trace_debug, trace_info, trace_warn,
 };
 use alloc::format;
 
