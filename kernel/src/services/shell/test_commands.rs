@@ -1,7 +1,7 @@
 use crate::{
-    kernel_core::{process::user_processes, scheduler},
+    kernel_core::{self, scheduler},
     services::console::ConsoleClient,
-    trace_debug, trace_info, trace_warn,
+    trace_info,
 };
 use alloc::format;
 
@@ -33,7 +33,7 @@ pub fn create_hello_process(console: &ConsoleClient) {
     console.write_line("[HELLO] Creating user process...");
 
     // Create a simple kernel thread for hello world
-    match scheduler::spawn(user_processes::hello_world_process) {
+    match scheduler::spawn(kernel_core::process::user_processes_test::hello_world_process) {
         Ok(task_id) => {
             console.write_line(&format!(
                 "[HELLO] User process started with task ID: {}",
@@ -55,7 +55,7 @@ pub fn test_user_space_functionality(console: &ConsoleClient) {
     console.write_line("");
 
     // Call the user space test function
-    crate::kernel_core::process::user_entry::test_user_space();
+    kernel_core::process::user_processes_test::test_user_space();
 
     console.write_line("");
     console.write_line("[USER_TEST] Test completed! Check console output for details.");

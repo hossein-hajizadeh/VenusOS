@@ -8,7 +8,7 @@ use crate::trace_info;
 pub mod address_space;
 pub mod types;
 pub mod user_entry;
-pub mod user_processes;
+pub mod user_processes_test;
 
 pub use address_space::{
     AddressSpace, AddressSpaceError, DEFAULT_USER_STACK_SIZE, DEFAULT_USER_STACK_TOP,

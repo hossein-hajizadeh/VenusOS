@@ -1,5 +1,5 @@
 use crate::{
-    kernel_core::{memory::mem, process::user_processes, scheduler},
+    kernel_core::{memory::mem, scheduler},
     services::console::ConsoleClient,
     trace_info, trace_warn,
 };

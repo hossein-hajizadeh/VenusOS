@@ -27,14 +27,10 @@ pub fn start() {
         } else {
             match command {
                 "" => {}
-
                 "help" => console.write_line(
-                    "Commands: help, about, mem_watch, sys_demo, test_exit, hello, test_user_space, clear, shutdown, mem_test, page_table, memory_map, fs ...",
+                    "Commands: help, about, hello, test_user_space, clear, shutdown, mem_test, page_table, memory_map, fs ...",
                 ),
                 "about" => console.write_line("VenusOS prototype shell."),
-                // "mem_watch" | "memwatch" => apps::mem_watch::run(),
-                // "sys_demo" | "syscall_demo" => apps::syscall_demo::run(),
-                "test_exit" => test_commands::test_process_exit(&console),
 
                 "hello" => test_commands::create_hello_process(&console),
                 "test_user_space" => test_commands::test_user_space_functionality(&console),
