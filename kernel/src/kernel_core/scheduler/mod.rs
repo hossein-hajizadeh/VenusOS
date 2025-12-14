@@ -44,6 +44,7 @@ struct Task {
     state: TaskState,
     wake_tick: Option<u64>,
     process: ProcessHandle,
+    is_user_mode: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -273,6 +274,7 @@ unsafe fn wake_expired_tasks(now: u64) {
 fn spawn_task(entry: ThreadFn, process_handle: ProcessHandle) -> Result<TaskId, SpawnError> {
     let slot = allocate_slot().ok_or(SpawnError::NoSlots)?;
     let stack_ptr = unsafe { prepare_stack(slot) };
+
     let task = Task {
         id: slot,
         stack_ptr,
@@ -280,6 +282,7 @@ fn spawn_task(entry: ThreadFn, process_handle: ProcessHandle) -> Result<TaskId, 
         state: TaskState::Ready,
         wake_tick: None,
         process: process_handle,
+        is_user_mode: false,
     };
     unsafe {
         TASKS[slot] = Some(task);

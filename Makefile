@@ -8,21 +8,31 @@ OBJCOPY       ?= llvm-objcopy
 DISK_IMG     ?= disk.img
 DISK_SIZE    ?= 64M
 
+
 BOOT_SRCS    = kernel/src/boot/multiboot2_header.S \
                kernel/src/boot/long_mode.S
 BOOT_OBJS    = $(patsubst kernel/src/boot/%.S,$(BUILD_DIR)/boot/%.o,$(BOOT_SRCS))
+
+# Assembly stubs for user mode
+ENTRY_SRCS   = kernel/src/arch/x86_64/entry.S
+ENTRY_OBJS   = $(patsubst kernel/src/arch/x86_64/%.S,$(BUILD_DIR)/arch/%.o,$(ENTRY_SRCS))
 
 all: iso
 
 build:
 	CARGO_TARGET_DIR=$(BUILD_DIR) cargo +nightly build --release -Z build-std=core,alloc,compiler_builtins --target $(TARGET_TRIPLE)
 
+
 $(BUILD_DIR)/boot/%.o: kernel/src/boot/%.S
 	mkdir -p $(dir $@)
 	cc -m64 -c $< -o $@
 
-$(KERNEL_ELF): $(KERNEL_LIB) $(BOOT_OBJS) $(LINKER_SCRIPT)
-	ld -m elf_x86_64 -T $(LINKER_SCRIPT) -nostdlib -o $(KERNEL_ELF) $(BOOT_OBJS) $(KERNEL_LIB)
+$(BUILD_DIR)/arch/%.o: kernel/src/arch/x86_64/%.S
+	mkdir -p $(dir $@)
+	cc -m64 -c $< -o $@
+
+$(KERNEL_ELF): $(KERNEL_LIB) $(BOOT_OBJS) $(ENTRY_OBJS) $(LINKER_SCRIPT)
+	ld -m elf_x86_64 -T $(LINKER_SCRIPT) -nostdlib -o $(KERNEL_ELF) $(BOOT_OBJS) $(ENTRY_OBJS) $(KERNEL_LIB)
 	$(OBJCOPY) --only-keep-debug $(KERNEL_ELF) $(KERNEL_DEBUG)
 	$(OBJCOPY) --strip-unneeded $(KERNEL_ELF)
 	$(OBJCOPY) --add-gnu-debuglink=$(KERNEL_DEBUG) $(KERNEL_ELF)

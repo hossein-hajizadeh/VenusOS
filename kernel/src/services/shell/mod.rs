@@ -32,13 +32,15 @@ pub fn start() {
                 "" => {}
 
                 "help" => console.write_line(
-                    "Commands: help, about, mem_watch, sys_demo, test_exit, hello, clear, shutdown, fs ...",
+                    "Commands: help, about, mem_watch, sys_demo, test_exit, hello, test_user_space, clear, shutdown, fs ...",
                 ),
                 "about" => console.write_line("VenusOS prototype shell."),
                 // "mem_watch" | "memwatch" => apps::mem_watch::run(),
                 // "sys_demo" | "syscall_demo" => apps::syscall_demo::run(),
                 "test_exit" => test_process_exit(&console),
+
                 "hello" => create_hello_process(&console),
+                "test_user_space" => test_user_space_functionality(&console),
                 "clear" => console.clear(),
                 "shutdown" | "poweroff" => {
                     console.write_line("Shutting down...");
@@ -236,4 +238,19 @@ fn create_hello_process(console: &ConsoleClient) {
             console.write_line(&format!("[HELLO] Failed to start process: {:?}", err));
         }
     }
+}
+
+/// Test user space functionality
+fn test_user_space_functionality(console: &ConsoleClient) {
+    console.write_line("[USER_TEST] Starting user space functionality test...");
+    console.write_line(
+        "[USER_TEST] This will test user address space creation and process management",
+    );
+    console.write_line("");
+
+    // Call the user space test function
+    crate::kernel_core::process::user_entry::test_user_space();
+
+    console.write_line("");
+    console.write_line("[USER_TEST] Test completed! Check console output for details.");
 }

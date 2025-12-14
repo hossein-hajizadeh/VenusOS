@@ -13,6 +13,7 @@ use spin::Mutex;
 use crate::kernel_core::memory::mem::{self, VmError};
 use crate::trace_info;
 
+pub mod user_entry;
 pub mod user_processes;
 
 #[derive(Clone, Copy, Debug)]
@@ -250,7 +251,8 @@ pub fn get_current_pid() -> Option<u16> {
 }
 
 /// Create a new user process with the given entry point
-pub fn create_user_process(entry_point: fn()) -> Result<ProcessHandle, ProcessError> {
+
+pub fn create_user_process(_entry_point: fn()) -> Result<ProcessHandle, ProcessError> {
     // Create a new user address space
     let address_space = AddressSpace::new_user().map_err(|_| ProcessError::FrameExhausted)?;
 
