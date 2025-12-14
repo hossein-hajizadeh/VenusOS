@@ -37,7 +37,7 @@ pub fn enter_user_mode(entry_point: VirtAddr, stack_top: VirtAddr) -> ! {
 }
 
 /// Switch to user mode for a specific process
-pub fn switch_to_user_process(process: ProcessHandle) {
+pub fn switch_to_user_process(process: ProcessHandle) -> ! {
     let address_space = process.address_space();
     trace_info!(
         "[USER_MODE] Switching to user process with address space {:#x}",
@@ -47,7 +47,11 @@ pub fn switch_to_user_process(process: ProcessHandle) {
     // Map user program space
     if let Err(err) = map_user_program_space(&address_space) {
         trace_error!("[USER_MODE] Failed to map user program space: {:?}", err);
-        return;
+        loop {
+            unsafe {
+                core::arch::asm!("hlt");
+            }
+        }
     }
 
     // Set up user program entry point - use simple address 0x1000
@@ -58,6 +62,9 @@ pub fn switch_to_user_process(process: ProcessHandle) {
         "[USER_MODE] Starting user program at {:#x}",
         user_entry.as_u64()
     );
+    trace_info!("[USER_MODE] With stack at: {:#x}", user_stack.as_u64());
+    trace_info!("[USER_MODE] About to enter user mode...");
+
     enter_user_mode(user_entry, user_stack);
 }
 

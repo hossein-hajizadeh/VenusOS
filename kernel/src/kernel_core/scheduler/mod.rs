@@ -1,3 +1,9 @@
+#[macro_use]
+use crate::trace_info;
+
+use alloc::format;
+use alloc::string::String;
+
 use core::{
     mem::size_of,
     sync::atomic::{AtomicBool, AtomicU64, Ordering},
@@ -28,7 +34,7 @@ static mut CURRENT_TASK: Option<usize> = None;
 static mut BOOT_STACK: u64 = 0;
 static INIT_DONE: AtomicBool = AtomicBool::new(false);
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum TaskState {
     Ready,
     Running,
@@ -397,6 +403,54 @@ pub fn finish_current() -> ! {
     loop {
         hlt();
     }
+}
+
+/// Kill a task by process ID
+pub fn kill_task_by_pid(pid: u16) {
+    interrupts::without_interrupts(|| unsafe {
+        for (idx, slot) in TASKS.iter_mut().enumerate() {
+            if let Some(task) = slot {
+                if task.process.id().raw() == pid {
+                    if task.state != TaskState::Finished {
+                        task.state = TaskState::Finished;
+                        trace_info!("[SCHEDULER] Task {} (PID: {}) marked as finished", idx, pid);
+                    }
+                    break;
+                }
+            }
+        }
+    });
+}
+
+/// Get all active tasks for debugging
+pub fn get_all_tasks() -> alloc::vec::Vec<TaskInfo> {
+    let mut tasks = alloc::vec::Vec::new();
+
+    interrupts::without_interrupts(|| unsafe {
+        for (idx, slot) in TASKS.iter().enumerate() {
+            if let Some(task) = slot {
+                tasks.push(TaskInfo {
+                    task_id: idx,
+                    pid: task.process.id().raw(),
+                    state_ptr: &task.state as *const TaskState,
+                    is_user_mode: task.is_user_mode,
+                    entry_fn: task.entry as usize,
+                });
+            }
+        }
+    });
+
+    tasks
+}
+
+/// Task information for debugging
+#[derive(Clone, Copy)]
+pub struct TaskInfo {
+    pub task_id: usize,
+    pub pid: u16,
+    pub state_ptr: *const TaskState,
+    pub is_user_mode: bool,
+    pub entry_fn: usize,
 }
 
 struct ReadyQueue {

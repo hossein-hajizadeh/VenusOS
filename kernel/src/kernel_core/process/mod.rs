@@ -10,6 +10,8 @@ use x86_64::{
 
 use spin::Mutex;
 
+use alloc::format;
+
 use crate::kernel_core::memory::mem::{self, VmError};
 use crate::trace_info;
 
@@ -374,6 +376,79 @@ fn halt_forever() -> ! {
     loop {
         unsafe {
             core::arch::asm!("hlt");
+        }
+    }
+}
+
+/// Get all active processes for debugging
+pub fn get_all_processes() -> alloc::vec::Vec<ProcessInfo> {
+    let mut processes = alloc::vec::Vec::new();
+    let table = PROCESS_TABLE.lock();
+
+    for record in table.iter().flatten() {
+        if record.state == ProcessState::Running {
+            processes.push(ProcessInfo {
+                pid: record.id.raw(),
+                state_ptr: &record.state as *const ProcessState,
+                exit_code: record.exit_status.map(|e| e.0),
+                is_user_space: record.address_space.cr3_frame() != Cr3::read().0,
+            });
+        }
+    }
+
+    processes
+}
+
+/// Kill a process by PID
+pub fn kill_process(pid: u16) -> Result<(), ProcessError> {
+    let mut table = PROCESS_TABLE.lock();
+    for record in table.iter_mut() {
+        if let Some(proc) = record {
+            if proc.id.raw() == pid {
+                if proc.state == ProcessState::Finished {
+                    return Err(ProcessError::ProcessNotFound);
+                }
+
+                proc.state = ProcessState::Finished;
+                proc.exit_status = Some(ExitStatus(-1)); // SIGTERM
+
+                // Notify scheduler to clean up the process
+                crate::kernel_core::scheduler::kill_task_by_pid(pid);
+
+                crate::trace_info!("[PROCESS] Process {} killed successfully", pid);
+                return Ok(());
+            }
+        }
+    }
+    Err(ProcessError::ProcessNotFound)
+}
+
+/// Process information for debugging
+#[derive(Clone, Copy)]
+pub struct ProcessInfo {
+    pub pid: u16,
+    pub state_ptr: *const ProcessState,
+    pub exit_code: Option<i32>,
+    pub is_user_space: bool,
+}
+
+impl ProcessInfo {
+    /// Get state name as string
+    pub fn get_state_name(&self) -> &'static str {
+        unsafe {
+            match *self.state_ptr {
+                ProcessState::Running => "Running",
+                ProcessState::Finished => "Finished",
+            }
+        }
+    }
+
+    /// Get process type as string
+    pub fn get_type_name(&self) -> &'static str {
+        if self.is_user_space {
+            "User"
+        } else {
+            "Kernel"
         }
     }
 }
