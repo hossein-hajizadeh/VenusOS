@@ -55,7 +55,8 @@ fn read_input_char_blocking() -> u8 {
         if let Some(byte) = input_dequeue() {
             return byte;
         }
-        interrupts::enable_and_hlt();
+        // Use HLT instruction for better power efficiency and compatibility
+        x86_64::instructions::hlt();
     }
 }
 

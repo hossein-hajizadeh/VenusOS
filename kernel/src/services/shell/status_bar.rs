@@ -3,25 +3,29 @@ use core::str;
 
 pub fn status_thread() {
     const ROW: usize = 0;
-    const LABEL: &str = "status ticks: ";
-    const STATUS_WIDTH: usize = 40;
-    const STATUS_COL_START: usize = 80 - STATUS_WIDTH;
-    const STATUS_CLEAR: &str = "                                        ";
+    const LABEL: &str = "ticks: ";
+    const STATUS_WIDTH: usize = 20;
+    const STATUS_COL_START: usize = 60; // Start from column 60 instead of 80
+    const STATUS_CLEAR: &str = "                    ";
 
     let console = ConsoleClient::connect().expect("console service not initialized");
     let mut counter: u64 = 0;
     loop {
+        // Clear the status area
         console.write_str_at(ROW, STATUS_COL_START, STATUS_CLEAR);
+
+        // Convert counter to string
         let mut buffer = [0u8; 20];
         let digits = to_decimal(counter, &mut buffer);
-        let total = LABEL.len() + digits;
-        let offset = STATUS_WIDTH.saturating_sub(total);
-        let col = STATUS_COL_START + offset;
+
         if let Ok(text) = str::from_utf8(&buffer[..digits]) {
-            console.write_str_at(ROW, col, LABEL);
-            console.write_str_at(ROW, col + LABEL.len(), text);
+            // Write the status in the correct position
+            console.write_str_at(ROW, STATUS_COL_START, LABEL);
+            console.write_str_at(ROW, STATUS_COL_START + LABEL.len(), text);
         }
         counter = counter.wrapping_add(1);
+
+        // Yield to allow other tasks to run
         scheduler::yield_now();
     }
 }
