@@ -8,7 +8,7 @@ use x86_64::{
     registers::control::Cr3,
 };
 
-use crate::kernel_core::process::AddressSpace;
+use crate::kernel_core::process::{self, AddressSpace, ProcessHandle};
 
 const MAX_TASKS: usize = 8;
 const STACK_SIZE: usize = 0x4000;
@@ -43,7 +43,7 @@ struct Task {
     entry: ThreadFn,
     state: TaskState,
     wake_tick: Option<u64>,
-    address_space: AddressSpace,
+    process: ProcessHandle,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -66,11 +66,11 @@ pub fn init() {
 }
 
 pub fn spawn(entry: ThreadFn) -> Result<TaskId, SpawnError> {
-    spawn_in(entry, AddressSpace::kernel())
+    spawn_in(entry, process::kernel_process())
 }
 
-pub fn spawn_in(entry: ThreadFn, address_space: AddressSpace) -> Result<TaskId, SpawnError> {
-    interrupts::without_interrupts(|| spawn_task(entry, address_space))
+pub fn spawn_in(entry: ThreadFn, process_handle: ProcessHandle) -> Result<TaskId, SpawnError> {
+    interrupts::without_interrupts(|| spawn_task(entry, process_handle))
 }
 
 pub fn start() -> ! {
@@ -270,7 +270,7 @@ unsafe fn wake_expired_tasks(now: u64) {
     }
 }
 
-fn spawn_task(entry: ThreadFn, address_space: AddressSpace) -> Result<TaskId, SpawnError> {
+fn spawn_task(entry: ThreadFn, process_handle: ProcessHandle) -> Result<TaskId, SpawnError> {
     let slot = allocate_slot().ok_or(SpawnError::NoSlots)?;
     let stack_ptr = unsafe { prepare_stack(slot) };
     let task = Task {
@@ -279,7 +279,7 @@ fn spawn_task(entry: ThreadFn, address_space: AddressSpace) -> Result<TaskId, Sp
         entry,
         state: TaskState::Ready,
         wake_tick: None,
-        address_space,
+        process: process_handle,
     };
     unsafe {
         TASKS[slot] = Some(task);
@@ -292,7 +292,7 @@ fn spawn_task(entry: ThreadFn, address_space: AddressSpace) -> Result<TaskId, Sp
 }
 
 fn spawn_idle() -> Result<TaskId, SpawnError> {
-    spawn_task(idle_thread, AddressSpace::kernel())
+    spawn_task(idle_thread, process::kernel_process())
 }
 
 fn idle_thread() {
@@ -338,7 +338,8 @@ unsafe fn prepare_stack(slot: usize) -> u64 {
 unsafe fn switch_to(prev: Option<usize>, next: usize) {
     let next_stack = {
         let task = TASKS[next].as_mut().expect("next task missing");
-        activate_address_space(task.address_space);
+        let space = task.process.address_space();
+        activate_address_space(space);
         task.state = TaskState::Running;
         task.wake_tick = None;
         task.stack_ptr
@@ -380,7 +381,7 @@ extern "C" fn thread_trampoline() -> ! {
     finish_current();
 }
 
-fn finish_current() -> ! {
+pub fn finish_current() -> ! {
     interrupts::without_interrupts(|| unsafe {
         if let Some(id) = CURRENT_TASK {
             if let Some(task) = TASKS[id].as_mut() {

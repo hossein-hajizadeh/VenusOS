@@ -75,3 +75,11 @@ pub fn selectors() -> &'static Selectors {
             .expect("GDT not initialized")
     }
 }
+
+pub fn set_privilege_stack(stack_top: VirtAddr) {
+    unsafe {
+        if let Some(ref mut tss) = TSS {
+            tss.privilege_stack_table[0] = stack_top;
+        }
+    }
+}

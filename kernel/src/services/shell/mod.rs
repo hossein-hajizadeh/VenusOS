@@ -3,8 +3,13 @@ use core::str;
 use alloc::{format, vec::Vec};
 
 use crate::{
-    apps, arch, fs, kernel_core::scheduler, services::console::ConsoleClient, trace_info,
-    trace_warn,
+    arch, fs,
+    kernel_core::{
+        process::{self, user_processes},
+        scheduler,
+    },
+    services::console::ConsoleClient,
+    trace_info, trace_warn,
 };
 
 pub fn start() {
@@ -25,12 +30,15 @@ pub fn start() {
         } else {
             match command {
                 "" => {}
+
                 "help" => console.write_line(
-                    "Commands: help, about, mem_watch, sys_demo, clear, shutdown, fs ...",
+                    "Commands: help, about, mem_watch, sys_demo, test_exit, hello, clear, shutdown, fs ...",
                 ),
                 "about" => console.write_line("VenusOS prototype shell."),
-                "mem_watch" | "memwatch" => apps::mem_watch::run(),
-                "sys_demo" | "syscall_demo" => apps::syscall_demo::run(),
+                // "mem_watch" | "memwatch" => apps::mem_watch::run(),
+                // "sys_demo" | "syscall_demo" => apps::syscall_demo::run(),
+                "test_exit" => test_process_exit(&console),
+                "hello" => create_hello_process(&console),
                 "clear" => console.clear(),
                 "shutdown" | "poweroff" => {
                     console.write_line("Shutting down...");
@@ -187,4 +195,45 @@ fn to_decimal(mut value: u64, out: &mut [u8; 20]) -> usize {
     }
 
     len
+}
+
+/// Test function for process_exit functionality
+fn test_process_exit(console: &ConsoleClient) {
+    console.write_line("[TEST_EXIT] === Process Exit Test ===");
+    console.write_line("[TEST_EXIT] This will call process_exit(42)");
+    console.write_line("[TEST_EXIT] Process should terminate and return to shell");
+    console.write_line("");
+
+    trace_info!("[SHELL] Starting process exit test");
+
+    // Use the public process_exit API
+    unsafe {
+        // Call process_exit via syscall
+        core::arch::asm!(
+            "mov eax, 42", // exit code 42
+            "int 0x80",    // syscall interrupt
+            options(nomem, nostack)
+        );
+    }
+
+    // This should never be reached if process_exit works
+    console.write_line("[TEST_EXIT] Error: Still running after exit syscall!");
+}
+
+/// Create and start a hello world user process
+fn create_hello_process(console: &ConsoleClient) {
+    console.write_line("[HELLO] Creating user process...");
+
+    // Create a simple kernel thread for hello world
+    match scheduler::spawn(user_processes::hello_world_process) {
+        Ok(task_id) => {
+            console.write_line(&format!(
+                "[HELLO] User process started with task ID: {}",
+                task_id.0
+            ));
+        }
+        Err(err) => {
+            console.write_line(&format!("[HELLO] Failed to start process: {:?}", err));
+        }
+    }
 }

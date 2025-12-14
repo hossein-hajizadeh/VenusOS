@@ -12,8 +12,8 @@
 
 extern crate alloc;
 
-#[path = "../../apps/mod.rs"]
-mod apps;
+// #[path = "../../apps/mod.rs"]
+// mod apps;
 mod arch;
 mod bootinfo;
 mod drivers;
@@ -24,6 +24,7 @@ mod services;
 
 use core::{alloc::Layout, panic::PanicInfo};
 use kernel_core::memory::{bump::BumpAllocator, init as memory_init};
+use kernel_core::process;
 use kernel_core::scheduler;
 use services::console::ConsoleClient;
 use x86_64::instructions::interrupts;
@@ -127,4 +128,13 @@ fn prompt_for_username(console: &ConsoleClient) {
     console.write("!\n");
 
     trace_info!("[BOOT] Welcome, {}!", entered);
+}
+
+/// Exit the current process with the given exit code
+///
+/// This function never returns - it terminates the current process
+/// and transfers control back to the scheduler.
+#[no_mangle]
+pub extern "C" fn process_exit(exit_code: i32) -> ! {
+    process::process_exit(exit_code)
 }

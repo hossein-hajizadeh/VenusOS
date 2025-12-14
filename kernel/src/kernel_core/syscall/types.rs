@@ -40,6 +40,9 @@ pub enum SyscallNumber {
     FsWrite = 10,
     FsRead = 11,
     FsDelete = 12,
+    // Process syscalls
+    ProcessExit = 20,
+    ProcessGetPid = 21,
 }
 
 impl SyscallNumber {
@@ -51,6 +54,8 @@ impl SyscallNumber {
             x if x == Self::FsWrite as u64 => Some(Self::FsWrite),
             x if x == Self::FsRead as u64 => Some(Self::FsRead),
             x if x == Self::FsDelete as u64 => Some(Self::FsDelete),
+            x if x == Self::ProcessExit as u64 => Some(Self::ProcessExit),
+            x if x == Self::ProcessGetPid as u64 => Some(Self::ProcessGetPid),
             _ => None,
         }
     }
@@ -88,10 +93,14 @@ pub enum SyscallError {
     InvalidString,
     BufferTooSmall,
     Io,
+
     FsNotFound,
     FsDirectoryFull,
     FsNameTooLong,
     FsNotInitialized,
+    // Process errors
+    ProcessNotFound,
+    ProcessAlreadyExited,
 }
 
 impl SyscallError {
@@ -104,10 +113,13 @@ impl SyscallError {
             SyscallError::InvalidString => -22,
             SyscallError::BufferTooSmall => -75,
             SyscallError::Io => -5,
+
             SyscallError::FsNotFound => -2,
             SyscallError::FsDirectoryFull => -28,
             SyscallError::FsNameTooLong => -36,
             SyscallError::FsNotInitialized => -6,
+            SyscallError::ProcessNotFound => -3,
+            SyscallError::ProcessAlreadyExited => -1,
         };
         code as u64
     }

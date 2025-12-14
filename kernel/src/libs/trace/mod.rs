@@ -76,28 +76,28 @@ where
 #[macro_export]
 macro_rules! trace_debug {
     ($($arg:tt)*) => {{
-        $crate::libs::trace::log($crate::libs::trace::Level::Debug, core::format_args!($($arg)*));
+        crate::libs::trace::log(crate::libs::trace::Level::Debug, core::format_args!($($arg)*));
     }};
 }
 
 #[macro_export]
 macro_rules! trace_info {
     ($($arg:tt)*) => {{
-        $crate::libs::trace::log($crate::libs::trace::Level::Info, core::format_args!($($arg)*));
+        crate::libs::trace::log(crate::libs::trace::Level::Info, core::format_args!($($arg)*));
     }};
 }
 
 #[macro_export]
 macro_rules! trace_warn {
     ($($arg:tt)*) => {{
-        $crate::libs::trace::log($crate::libs::trace::Level::Warn, core::format_args!($($arg)*));
+        crate::libs::trace::log(crate::libs::trace::Level::Warn, core::format_args!($($arg)*));
     }};
 }
 
 #[macro_export]
 macro_rules! trace_error {
     ($($arg:tt)*) => {{
-        $crate::libs::trace::log($crate::libs::trace::Level::Error, core::format_args!($($arg)*));
+        crate::libs::trace::log(crate::libs::trace::Level::Error, core::format_args!($($arg)*));
     }};
 }
 
