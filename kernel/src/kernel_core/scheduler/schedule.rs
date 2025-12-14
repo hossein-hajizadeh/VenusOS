@@ -1,56 +1,43 @@
-//! Scheduling logic module for the VenusOS scheduler
-
 use crate::kernel_core::process::AddressSpace;
-use crate::kernel_core::scheduler::task::TaskState;
-
-use crate::kernel_core::scheduler::queue::ReadyQueue;
-use crate::kernel_core::scheduler::spawn::{clear_reschedule, get_task};
-use crate::kernel_core::scheduler::MAX_TASKS;
 use crate::kernel_core::scheduler::{
-    boot_stack, current_task_slot, get_task_mut, set_current_task,
+    TaskState, CURRENT_TASK, NEED_RESCHED, READY_QUEUE, STARTED, TASKS,
 };
-use x86_64::instructions::interrupts;
-use x86_64::registers::control::Cr3;
-
-use spin::Mutex;
-
-static READY_QUEUE: Mutex<ReadyQueue> = Mutex::new(ReadyQueue::new());
 
 pub fn schedule(requeue_current: bool) {
-    let were_enabled = interrupts::are_enabled();
+    let were_enabled = x86_64::instructions::interrupts::are_enabled();
     unsafe {
         schedule_impl(requeue_current, were_enabled, false);
     }
 }
 
-unsafe fn schedule_impl(requeue_current: bool, were_enabled: bool, from_interrupt: bool) {
-    interrupts::disable();
+pub unsafe fn schedule_impl(requeue_current: bool, were_enabled: bool, from_interrupt: bool) {
+    x86_64::instructions::interrupts::disable();
 
     reclaim_finished();
 
-    let prev = current_task_slot();
+    let prev = CURRENT_TASK;
     if let Some(prev_id) = prev {
         if requeue_current {
-            if let Some(task) = get_task_mut(prev_id) {
+            if let Some(task) = TASKS[prev_id].as_mut() {
                 if task.state == TaskState::Running {
-                    task.set_ready();
-                    READY_QUEUE.lock().push(prev_id);
+                    task.state = TaskState::Ready;
+                    READY_QUEUE.push(prev_id);
                 }
             }
         }
     }
 
     let next_id = loop {
-        let Some(candidate) = READY_QUEUE.lock().pop() else {
+        let Some(candidate) = READY_QUEUE.pop() else {
             if were_enabled {
-                interrupts::enable();
+                x86_64::instructions::interrupts::enable();
             } else {
-                interrupts::disable();
+                x86_64::instructions::interrupts::disable();
             }
             return;
         };
 
-        if let Some(task) = get_task_mut(candidate) {
+        if let Some(task) = TASKS[candidate].as_ref() {
             if task.state == TaskState::Ready {
                 break candidate;
             }
@@ -58,107 +45,104 @@ unsafe fn schedule_impl(requeue_current: bool, were_enabled: bool, from_interrup
     };
 
     if Some(next_id) == prev {
-        if let Some(task) = get_task_mut(next_id) {
-            task.set_running();
+        if let Some(task) = TASKS[next_id].as_mut() {
+            task.state = TaskState::Running;
         }
         if were_enabled {
-            interrupts::enable();
+            x86_64::instructions::interrupts::enable();
         } else {
-            interrupts::disable();
+            x86_64::instructions::interrupts::disable();
         }
         return;
     }
 
     let enable_on_switch = were_enabled || from_interrupt;
     if enable_on_switch {
-        interrupts::enable();
+        x86_64::instructions::interrupts::enable();
     }
 
     switch_to(prev, next_id);
 
-    interrupts::disable();
+    x86_64::instructions::interrupts::disable();
 
     if were_enabled {
-        interrupts::enable();
+        x86_64::instructions::interrupts::enable();
     } else {
-        interrupts::disable();
+        x86_64::instructions::interrupts::disable();
     }
 }
 
 fn reclaim_finished() {
-    let current = current_task_slot();
-    for idx in 0..MAX_TASKS {
+    let current = unsafe { CURRENT_TASK };
+    for (idx, slot) in unsafe { TASKS.iter_mut().enumerate() } {
         if Some(idx) == current {
             continue;
         }
-        if let Some(task) = unsafe { get_task_mut(idx) } {
-            if task.state == TaskState::Finished {
-                // Mark task slot as None to free it
-                // This will be done by the actual task cleanup
-            }
+        if matches!(slot.as_ref().map(|t| t.state), Some(TaskState::Finished)) {
+            *slot = None;
         }
     }
 }
 
-pub unsafe fn switch_to(prev: Option<usize>, next: usize) -> ! {
+pub fn block_current_internal(wake_at: Option<u64>) {
+    let were_enabled = x86_64::instructions::interrupts::are_enabled();
+    x86_64::instructions::interrupts::disable();
+    unsafe {
+        if let Some(id) = CURRENT_TASK {
+            if let Some(task) = TASKS[id].as_mut() {
+                task.state = TaskState::Blocked;
+                task.wake_tick = wake_at;
+            }
+        }
+    }
+    if were_enabled {
+        x86_64::instructions::interrupts::enable();
+    }
+    schedule(false);
+}
+
+pub unsafe fn switch_to(prev: Option<usize>, next: usize) {
     let next_stack = {
-        let task: &mut Task = get_task_mut(next).expect("next task missing");
+        let task = TASKS[next].as_mut().expect("next task missing");
         let space = task.process.address_space();
         activate_address_space(space);
-        task.set_running();
+        task.state = TaskState::Running;
+        task.wake_tick = None;
         task.stack_ptr
     };
 
     let prev_storage: *mut u64 = match prev {
-        Some(id) => get_task_mut(id)
+        Some(id) => TASKS[id]
+            .as_mut()
             .map(|task| &mut task.stack_ptr as *mut u64)
             .expect("current task missing"),
-        None => boot_stack(),
+        None => super::BOOT_STACK as *mut u64,
     };
 
-    set_current_task(Some(next));
-    context::switch(prev_storage, next_stack);
+    CURRENT_TASK = Some(next);
+    super::context::switch(prev_storage, next_stack);
 }
 
 fn activate_address_space(space: AddressSpace) {
-    let (current, flags) = Cr3::read();
+    let (current, flags) = x86_64::registers::control::Cr3::read();
     let target = space.cr3_frame();
     if current != target {
         unsafe {
-            Cr3::write(target, flags);
+            x86_64::registers::control::Cr3::write(target, flags);
         }
     }
 }
 
-extern "C" fn thread_trampoline() -> ! {
-    let entry = interrupts::without_interrupts(|| {
-        let current = current_task_slot().expect("no current task");
-        unsafe {
-            get_task(current)
-                .map(|t| t.entry)
-                .expect("task missing entry")
-        }
-    });
-
-    interrupts::enable();
-    entry();
-    super::finish_current();
-}
-
-/// Get access to the ready queue for internal use
-pub fn ready_queue() -> &'static Mutex<ReadyQueue> {
-    &READY_QUEUE
-}
-
-/// Wake a specific task by ID
-pub fn wake_task(task_id: usize) -> bool {
+pub fn wake(task_id: super::task::TaskId) -> bool {
     let mut woke = false;
-    interrupts::without_interrupts(|| unsafe {
-        if let Some(task) = get_task_mut(task_id) {
-            if task.state == TaskState::Blocked {
-                task.set_ready();
-                READY_QUEUE.lock().push(task_id);
-                clear_reschedule();
+    x86_64::instructions::interrupts::without_interrupts(|| unsafe {
+        let idx = task_id.0;
+        if let Some(task) = TASKS[idx].as_mut() {
+            if matches!(task.state, TaskState::Blocked) {
+                task.state = TaskState::Ready;
+                task.wake_tick = None;
+                READY_QUEUE.push(idx);
+                NEED_RESCHED.store(true, core::sync::atomic::Ordering::Release);
                 woke = true;
             }
         }
@@ -166,42 +150,22 @@ pub fn wake_task(task_id: usize) -> bool {
     woke
 }
 
-/// Block the current task
-pub fn block_current(wake_at: Option<u64>) {
-    let were_enabled = interrupts::are_enabled();
-    interrupts::disable();
-    unsafe {
-        if let Some(id) = current_task_slot() {
-            if let Some(task) = get_task_mut(id) {
-                task.set_blocked(wake_at);
+pub fn kill_task_by_pid(pid: u16) {
+    x86_64::instructions::interrupts::without_interrupts(|| unsafe {
+        for (idx, slot) in TASKS.iter_mut().enumerate() {
+            if let Some(task) = slot {
+                if task.process.id().raw() == pid {
+                    if task.state != TaskState::Finished {
+                        task.state = TaskState::Finished;
+                        crate::trace_info!(
+                            "[SCHEDULER] Task {} (PID: {}) marked as finished",
+                            idx,
+                            pid
+                        );
+                    }
+                    break;
+                }
             }
         }
-    }
-    if were_enabled {
-        interrupts::enable();
-    }
-    schedule(false);
-}
-
-mod context {
-    #[unsafe(naked)]
-    pub unsafe extern "C" fn switch(prev: *mut u64, next: u64) {
-        core::arch::naked_asm!(
-            "push rbp",
-            "push rbx",
-            "push r12",
-            "push r13",
-            "push r14",
-            "push r15",
-            "mov [rdi], rsp",
-            "mov rsp, rsi",
-            "pop r15",
-            "pop r14",
-            "pop r13",
-            "pop r12",
-            "pop rbx",
-            "pop rbp",
-            "ret",
-        );
-    }
+    });
 }
