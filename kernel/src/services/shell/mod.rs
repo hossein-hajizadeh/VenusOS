@@ -16,11 +16,21 @@ pub fn start() {
         console.write("venus> ");
         let mut buffer = [0u8; 80];
         let len = console.read_line("", &mut buffer);
+
         if len == 0 {
             continue;
         }
+
         let input = core::str::from_utf8(&buffer[..len]).unwrap_or("");
         let command = input.trim();
+
+        // Check for Ctrl+C (ETX character)
+        if len == 1 && buffer[0] == 0x03 {
+            console.write_line("^C");
+            console.write_line("Shutting down...");
+            trace_info!("[SHELL] Ctrl+C shutdown requested");
+            arch::shutdown();
+        }
 
         if fs_commands::handle_fs_command(command, &console) {
             // already handled

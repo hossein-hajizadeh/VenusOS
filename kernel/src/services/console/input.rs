@@ -69,6 +69,16 @@ fn read_into(buffer: &mut [u8]) -> usize {
                 state::write_byte(b'\n');
                 break;
             }
+            b'\x03' => {
+                // ETX (Ctrl+C)
+                // Special handling for Ctrl+C - clear buffer and return
+                buffer[0] = byte;
+                len = 1;
+                state::write_byte(b'^');
+                state::write_byte(b'C');
+                state::write_byte(b'\n');
+                break;
+            }
             b'\x08' | 0x7F => {
                 if len > 0 {
                     len -= 1;

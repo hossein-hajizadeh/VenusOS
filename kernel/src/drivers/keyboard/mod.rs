@@ -5,11 +5,13 @@ const STATUS_PORT: u16 = 0x64;
 
 static mut SHIFT: bool = false;
 static mut EXTENDED: bool = false;
+static mut CTRL_PRESSED: bool = false;
 
 pub fn init() {
     unsafe {
         SHIFT = false;
         EXTENDED = false;
+        CTRL_PRESSED = false;
     }
 }
 
@@ -41,11 +43,23 @@ fn translate_scancode(scancode: u8) -> Option<char> {
             if code == 0x2A || code == 0x36 {
                 SHIFT = false;
             }
+            if code == 0x1D {
+                CTRL_PRESSED = false;
+            }
             EXTENDED = false;
             return None;
         } else if code == 0x2A || code == 0x36 {
             SHIFT = true;
             return None;
+        } else if code == 0x1D {
+            CTRL_PRESSED = true;
+            return None;
+        }
+
+        // Check for Ctrl+C combination
+        if CTRL_PRESSED && code == 0x2E {
+            // Ctrl+C detected - send ETX (End of Text) character
+            return Some('\x03');
         }
 
         EXTENDED = false;
