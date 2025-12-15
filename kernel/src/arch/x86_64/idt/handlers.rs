@@ -8,6 +8,7 @@ use crate::{
         interrupts::{InterruptIndex, APIC_ERROR_VECTOR, SPURIOUS_VECTOR},
     },
     drivers::{keyboard, serial, timer},
+    services::shell,
     trace_error, trace_info,
 };
 
@@ -50,6 +51,7 @@ pub extern "x86-interrupt" fn keyboard_irq(_stack: InterruptStackFrame) {
 /// Serial interrupt handler
 pub extern "x86-interrupt" fn serial_irq(_stack: InterruptStackFrame) {
     serial::handle_interrupt();
+    shell::process_serial_input();
     local_apic::eoi();
 }
 
