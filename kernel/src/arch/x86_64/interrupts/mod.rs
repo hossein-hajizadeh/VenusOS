@@ -21,3 +21,6 @@ impl InterruptIndex {
         self as usize
     }
 }
+
+// PIC module (Programmable Interrupt Controller)
+pub mod pic;

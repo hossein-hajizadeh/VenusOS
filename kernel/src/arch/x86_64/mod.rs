@@ -4,16 +4,15 @@ pub mod apic;
 pub mod gdt;
 pub mod idt;
 pub mod interrupts;
-pub mod pic;
 pub mod user_mode;
 
 pub fn init() {
     gdt::init(); // GDT + TSS
     idt::init(); // IDT
-    pic::init();
+    interrupts::pic::init();
     apic::local_apic::init();
     apic::ioapic::init();
-    pic::disable();
+    interrupts::pic::disable();
 }
 
 pub fn shutdown() -> ! {
