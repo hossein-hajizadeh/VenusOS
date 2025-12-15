@@ -29,7 +29,7 @@ impl CommandHandler for TestCommand {
 
         match args[0] {
             "hello" => self.handle_hello_command(args, console),
-            "user-space" => self.handle_user_space_command(args, console),
+            "user-space" | "us" => self.handle_user_space_command(args, console),
             "exit" => self.handle_exit_command(args, console),
             _ => {
                 console.write_line(&format!("Unknown test command: {}", args[0]));

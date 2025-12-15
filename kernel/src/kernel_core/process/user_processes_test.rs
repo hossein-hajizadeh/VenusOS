@@ -1,4 +1,4 @@
-use crate::kernel_core::execution::mapping::setup_user_stack;
+use crate::kernel_core::process;
 use crate::trace_info;
 
 /// A simple user process that prints "Hello World"
@@ -32,33 +32,43 @@ pub fn test_user_space() {
                 space.cr3_frame().start_address().as_u64()
             );
 
-            // Test 2: Setup user stack
+            // Test 2: Map user stack properly
+            let stack_result = space.map_user_stack(
+                process::DEFAULT_USER_STACK_SIZE,
+                process::DEFAULT_USER_STACK_TOP,
+            );
 
-            match crate::kernel_core::execution::mapping::setup_user_stack(&space) {
-                Ok(_) => crate::trace_info!("[USER_TEST] User stack setup successful"),
-                Err(err) => {
-                    crate::trace_info!("[USER_TEST] User stack setup failed: {:?}", err);
-                    return;
+            match stack_result {
+                Ok(stack_top) => {
+                    crate::trace_info!("[USER_TEST] User stack mapped at: {:#x}", stack_top);
+
+                    // Test 3: Create process with proper address space
+                    let process_result = crate::kernel_core::process::create_process(space);
+                    match process_result {
+                        Ok(handle) => {
+                            crate::trace_info!(
+                                "[USER_TEST] User process created with PID: {}",
+                                handle.id().raw()
+                            );
+
+                            // Test 4: Verify user space structures are ready
+                            crate::trace_info!(
+                                "[USER_TEST] User space structures verified successfully!"
+                            );
+                            crate::trace_info!(
+                                "[USER_TEST] User space test completed successfully!"
+                            );
+                            crate::trace_info!(
+                                "[USER_TEST] Note: Skipping actual user mode transition to prevent restart"
+                            );
+                        }
+                        Err(err) => {
+                            crate::trace_info!("[USER_TEST] Process creation failed: {:?}", err);
+                        }
+                    }
                 }
-            }
-
-            // Test 3: Create process
-            match crate::kernel_core::process::create_process(space) {
-                Ok(handle) => {
-                    crate::trace_info!(
-                        "[USER_TEST] User process created with PID: {}",
-                        handle.id().raw()
-                    );
-
-                    // Test 4: Verify user space structures are ready (but don't actually switch)
-                    crate::trace_info!("[USER_TEST] User space structures verified successfully!");
-                    crate::trace_info!("[USER_TEST] User space test completed successfully!");
-                    crate::trace_info!(
-                        "[USER_TEST] Note: Skipping actual user mode transition to prevent restart"
-                    );
-                }
                 Err(err) => {
-                    crate::trace_info!("[USER_TEST] Process creation failed: {:?}", err);
+                    crate::trace_info!("[USER_TEST] User stack mapping failed: {:?}", err);
                 }
             }
         }
