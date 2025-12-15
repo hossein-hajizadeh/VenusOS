@@ -13,8 +13,13 @@ BOOT_SRCS    = kernel/src/boot/multiboot2_header.S \
                kernel/src/boot/long_mode.S
 BOOT_OBJS    = $(patsubst kernel/src/boot/%.S,$(BUILD_DIR)/boot/%.o,$(BOOT_SRCS))
 
+
 # Assembly stubs for user mode
-ENTRY_SRCS   = kernel/src/arch/x86_64/entry.S
+ENTRY_SRCS   = kernel/src/arch/x86_64/assembly/user_mode_transition.S \
+               kernel/src/arch/x86_64/gdt/gdt_flush.S \
+               kernel/src/arch/x86_64/idt/idt_load.S \
+               kernel/src/arch/x86_64/idt/default_handler.S \
+               kernel/src/arch/x86_64/interrupts/isr_stub.S
 ENTRY_OBJS   = $(patsubst kernel/src/arch/x86_64/%.S,$(BUILD_DIR)/arch/%.o,$(ENTRY_SRCS))
 
 all: iso
@@ -31,7 +36,12 @@ $(BUILD_DIR)/arch/%.o: kernel/src/arch/x86_64/%.S
 	mkdir -p $(dir $@)
 	cc -m64 -c $< -o $@
 
+
 $(KERNEL_ELF): $(KERNEL_LIB) $(BOOT_OBJS) $(ENTRY_OBJS) $(LINKER_SCRIPT)
+	@echo "Building kernel with:"
+	@echo "  BOOT_OBJS: $(BOOT_OBJS)"
+	@echo "  ENTRY_OBJS: $(ENTRY_OBJS)"
+	@echo "  KERNEL_LIB: $(KERNEL_LIB)"
 	ld -m elf_x86_64 -T $(LINKER_SCRIPT) -nostdlib -o $(KERNEL_ELF) $(BOOT_OBJS) $(ENTRY_OBJS) $(KERNEL_LIB)
 	$(OBJCOPY) --only-keep-debug $(KERNEL_ELF) $(KERNEL_DEBUG)
 	$(OBJCOPY) --strip-unneeded $(KERNEL_ELF)
