@@ -2,16 +2,27 @@ use crate::{arch, kernel_core::scheduler, services::console::ConsoleClient, trac
 use alloc::vec::Vec;
 use core::str;
 
-mod debug_commands;
-mod fs_commands;
+mod command;
+mod commands;
 mod status_bar;
-mod test_commands;
 
+pub use command::CommandRegistry;
 pub use status_bar::status_thread;
 
+use commands::init_commands;
+
+/// Initialize and start the VenusOS shell
 pub fn start() {
     let console = ConsoleClient::connect().expect("console service not initialized");
-    console.write_line("Shell ready. Type `help`.");
+
+    // Initialize command registry
+    let mut registry = CommandRegistry::new();
+    init_commands(&mut registry);
+
+    console.write_line("VenusOS Shell v0.1.0");
+    console.write_line("Type 'system help' for available commands.");
+    console.write_line("");
+
     loop {
         console.write("venus> ");
         let mut buffer = [0u8; 80];
@@ -32,38 +43,72 @@ pub fn start() {
             arch::shutdown();
         }
 
-        if fs_commands::handle_fs_command(command, &console) {
-            // already handled
+        // Handle empty command
+        if command.is_empty() {
+            continue;
+        }
+
+        // Handle system commands that need special processing
+        if handle_special_commands(command, &console) {
+            // Command was handled specially
         } else {
-            match command {
-                "" => {}
-                "help" => console.write_line(
-                    "Commands: help, about, hello, test_user_space, clear, shutdown, mem_test, page_table, memory_map, fs ...",
-                ),
-                "about" => console.write_line("VenusOS prototype shell."),
-
-                "hello" => test_commands::create_hello_process(&console),
-                "test_user_space" | "tus"|  "est_user_space" => test_commands::test_user_space_functionality(&console),
-                "clear" => console.clear(),
-                "shutdown" | "poweroff"| "q" => {
-                    console.write_line("Shutting down...");
-                    trace_info!("[SHELL] shutdown requested");
-                    arch::shutdown();
-                }
-
-                cmd if cmd.starts_with("mem_test ") || cmd.starts_with("page_table ") || cmd.starts_with("memory_map ") => {
-                    let parts: Vec<&str> = command.split_whitespace().collect();
-                    debug_commands::handle_memory_command(&console, &parts);
-                }
-                cmd if cmd.starts_with("trace ") => {
-                    let parts: Vec<&str> = command.split_whitespace().collect();
-                    debug_commands::handle_trace_command(&console, &parts);
-                }
-                _ => console.writeline("Unknown command."),
-            }
+            // Use command registry for all other commands
+            registry.execute(command, &console);
         }
 
         trace_info!("[SHELL] command: {}", command);
         scheduler::maybe_yield();
+    }
+}
+
+/// Handle special system commands that need immediate processing
+fn handle_special_commands(command: &str, console: &ConsoleClient) -> bool {
+    // Handle legacy commands for backward compatibility
+    // These map to the new command structure
+
+    // Legacy memory commands
+    if command.starts_with("mem_test ") {
+        console.write_line("[DEPRECATED] Use 'debug mem test' instead of 'mem_test'");
+        console.write_line("Example: debug mem test 0x1000 0x100");
+        return true;
+    }
+
+    if command.starts_with("page_table ") {
+        console.write_line("[DEPRECATED] Use 'debug page-table' instead of 'page_table'");
+        console.write_line("Example: debug page-table 0x1000");
+        return true;
+    }
+
+    if command.starts_with("memory_map ") {
+        console.write_line("[DEPRECATED] Use 'debug memory-map' instead of 'memory_map'");
+        console.write_line("Example: debug memory-map 1");
+        return true;
+    }
+
+    // Legacy trace commands
+    if command.starts_with("trace ") {
+        console.write_line("[DEPRECATED] Use 'debug trace' instead of 'trace'");
+        console.write_line("Example: debug trace stats");
+        return true;
+    }
+
+    // Handle legacy single-word commands
+    match command {
+        "help" | "about" | "hello" | "test_user_space" | "tus" | "test_exit" | "clear"
+        | "shutdown" | "poweroff" | "q" => {
+            console.write_line(
+                "[DEPRECATED] Commands are now organized. Use 'system help' to see new structure.",
+            );
+            console.write_line("Examples:");
+            console.write_line("  'help' -> 'system help'");
+            console.write_line("  'about' -> 'system about'");
+            console.write_line("  'hello' -> 'test hello'");
+            console.write_line("  'test_user_space' -> 'test user-space'");
+            console.write_line("  'test_exit' -> 'test exit'");
+            console.write_line("  'clear' -> 'system clear'");
+            console.write_line("  'shutdown' -> 'system shutdown'");
+            return true;
+        }
+        _ => false,
     }
 }
