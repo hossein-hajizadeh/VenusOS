@@ -33,7 +33,7 @@ pub fn start() {
                 "about" => console.write_line("VenusOS prototype shell."),
 
                 "hello" => test_commands::create_hello_process(&console),
-                "test_user_space" => test_commands::test_user_space_functionality(&console),
+                "test_user_space" | "tus"|  "est_user_space" => test_commands::test_user_space_functionality(&console),
                 "clear" => console.clear(),
                 "shutdown" | "poweroff" => {
                     console.write_line("Shutting down...");

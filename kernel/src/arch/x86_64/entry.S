@@ -1,18 +1,15 @@
 # Assembly stubs for user mode entry and return
 .section .text
 
+
 .global user_entry_stub
 user_entry_stub:
     # Entry point for switching to user mode
     # Arguments: rdi = stack_top, rsi = entry_point
     
-    # Save current kernel context
+    # Save current kernel context (minimal save for stability)
     push %rbp
     push %rbx
-    push %r12
-    push %r13
-    push %r14
-    push %r15
     
     # Setup stack for IRETQ
     # Stack will be: SS, RSP, RFLAGS, CS, RIP

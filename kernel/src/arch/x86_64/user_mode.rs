@@ -2,7 +2,7 @@ use x86_64::structures::paging::{PageTableFlags, PhysFrame, Size4KiB};
 use x86_64::{registers::control::Cr3, VirtAddr};
 
 use crate::arch::x86_64::gdt;
-use crate::kernel_core::process::{AddressSpace, ProcessHandle};
+use crate::kernel_core::process::{AddressSpace, ProcessHandle, DEFAULT_USER_STACK_TOP};
 use crate::trace_error;
 use crate::trace_info;
 
@@ -56,7 +56,7 @@ pub fn switch_to_user_process(process: ProcessHandle) -> ! {
 
     // Set up user program entry point - use simple address 0x1000
     let user_entry = VirtAddr::new(0x1000); // User code starts at 0x1000
-    let user_stack = VirtAddr::new(0x7FFF_FFFF_F000); // User stack near top
+    let user_stack = VirtAddr::new(DEFAULT_USER_STACK_TOP); // User stack at standard address
 
     trace_info!(
         "[USER_MODE] Starting user program at {:#x}",
@@ -90,7 +90,7 @@ pub fn switch_to_user_mode(process: ProcessHandle) -> ! {
 
     // For now, we'll create a simple user program entry point
     let user_entry = VirtAddr::new(0x1000); // Code starts at 0x1000
-    let user_stack = VirtAddr::new(0x7FFF_FFFF_F000); // User stack near top
+    let user_stack = VirtAddr::new(DEFAULT_USER_STACK_TOP); // User stack at standard address
 
     // Map user code and data if not already mapped
     if let Err(err) = map_user_program_space(&address_space) {
@@ -113,7 +113,7 @@ pub fn switch_to_user_mode(process: ProcessHandle) -> ! {
 fn map_user_program_space(address_space: &AddressSpace) -> Result<(), &'static str> {
     trace_info!("[USER_MODE] Mapping user program space");
 
-    // Map user code at 0x1000 - executable
+    // Map user code at 0x1000 - executable (no NO_EXECUTE flag for code)
     let code_flags =
         PageTableFlags::PRESENT | PageTableFlags::USER_ACCESSIBLE | PageTableFlags::WRITABLE;
     if let Err(_err) = address_space.map_zeroed_user(0x1000, code_flags) {

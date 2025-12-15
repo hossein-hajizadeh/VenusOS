@@ -1,6 +1,8 @@
 //! User space entry functions and initialization
 
-use crate::kernel_core::process::{AddressSpace, ProcessError, ProcessHandle};
+use crate::kernel_core::process::{
+    AddressSpace, ProcessError, ProcessHandle, DEFAULT_USER_STACK_SIZE, DEFAULT_USER_STACK_TOP,
+};
 use crate::kernel_core::scheduler;
 use x86_64::structures::paging::PageTableFlags;
 use x86_64::VirtAddr;
@@ -22,17 +24,23 @@ pub extern "C" fn user_main() -> ! {
 /// Setup user stack and entry point
 
 pub fn setup_user_stack(address_space: &AddressSpace) -> Result<(), ProcessError> {
-    let stack_base = 0x7FFF_FFFF_F000; // Top of user stack
-    let _stack_size = 0x1000; // 4KB stack
+    // Use standard user stack top address
+    let stack_top = DEFAULT_USER_STACK_TOP;
+    let stack_size = DEFAULT_USER_STACK_SIZE;
 
     let stack_flags =
         PageTableFlags::PRESENT | PageTableFlags::USER_ACCESSIBLE | PageTableFlags::WRITABLE;
 
-    // Map user stack
-    if let Err(_) = address_space.map_zeroed_user(stack_base, stack_flags) {
+    // Map user stack with proper alignment
+    if let Err(_) = address_space.map_user_stack(stack_size, stack_top) {
         return Err(ProcessError::FrameExhausted);
     }
 
+    crate::trace_info!(
+        "[USER_ENTRY] User stack setup complete at {:#x} with size {:#x}",
+        stack_top,
+        stack_size
+    );
     Ok(())
 }
 
