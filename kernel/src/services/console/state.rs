@@ -104,7 +104,7 @@ struct Console {
     scrollback: [[u8; WIDTH]; SCROLLBACK_LINES],
     scroll_head: usize,
     scroll_count: usize,
-    scroll_position: usize,
+    scroll_position: usize, // 0 = live mode
 
     esc_active: bool,
     esc_buf: [u8; ESC_BUF_LEN],
@@ -135,7 +135,8 @@ impl Console {
         for row in 0..HEIGHT {
             self.clear_row(row);
         }
-        self.set_position(0, 0);
+        self.row = 0;
+        self.col = 0;
         self.scroll_position = 0;
     }
 
@@ -206,7 +207,7 @@ impl Console {
         }
 
         self.current_line = [b' '; WIDTH];
-        self.scroll_position = 0;
+        self.scroll_position = 0; // return to live mode
     }
 
     fn backspace(&mut self) {
@@ -264,6 +265,7 @@ impl Console {
         if self.scroll_count <= HEIGHT {
             return;
         }
+
         let max = self.scroll_count - HEIGHT;
         self.scroll_position = (self.scroll_position + HEIGHT).min(max);
         self.redraw_from_scrollback();
@@ -273,8 +275,40 @@ impl Console {
         if self.scroll_position == 0 {
             return;
         }
+
         self.scroll_position = self.scroll_position.saturating_sub(HEIGHT);
-        self.redraw_from_scrollback();
+
+        if self.scroll_position == 0 {
+            self.redraw_live();
+        } else {
+            self.redraw_from_scrollback();
+        }
+    }
+
+    fn redraw_live(&mut self) {
+        for row in 0..HEIGHT {
+            self.clear_row(row);
+        }
+
+        let lines = self.scroll_count.min(HEIGHT);
+        let start = self.scroll_count - lines;
+
+        let oldest = if self.scroll_count < SCROLLBACK_LINES {
+            0
+        } else {
+            (self.scroll_head + SCROLLBACK_LINES - self.scroll_count) % SCROLLBACK_LINES
+        };
+
+        self.row = 0;
+        for i in 0..lines {
+            let idx = (oldest + start + i) % SCROLLBACK_LINES;
+            for col in 0..WIDTH {
+                self.write_cell(self.row, col, self.scrollback[idx][col]);
+            }
+            self.row += 1;
+        }
+
+        self.col = 0;
     }
 
     fn redraw_from_scrollback(&mut self) {
