@@ -118,7 +118,11 @@ fn scancode_to_char(code: u8, shift: bool) -> Option<char> {
         0x33 => Some(if shift { '<' } else { ',' }),
         0x34 => Some(if shift { '>' } else { '.' }),
         0x35 => Some(if shift { '?' } else { '/' }),
+
         0x39 => Some(' '),
+        // Page keys only
+        0x49 => Some('\x12'), // Page Up
+        0x51 => Some('\x13'), // Page Down
         _ => None,
     }
 }

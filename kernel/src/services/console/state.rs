@@ -8,7 +8,8 @@ use core::{
 const VGA_BUFFER: *mut u16 = 0xb8000 as *mut u16;
 const WIDTH: usize = 80;
 const HEIGHT: usize = 25;
-const SCROLLBACK_LINES: usize = 256;
+
+const SCROLLBACK_LINES: usize = 2000;
 const ESC_BUF_LEN: usize = 16;
 
 pub(super) fn clear() {
@@ -60,6 +61,14 @@ pub(super) fn write_byte(byte: u8) {
     with_console(|c| c.write_byte(byte));
 }
 
+pub(super) fn scroll_up_page() {
+    with_console(|c| c.scroll_up_page());
+}
+
+pub(super) fn scroll_down_page() {
+    with_console(|c| c.scroll_down_page());
+}
+
 fn with_console<F, R>(f: F) -> R
 where
     F: FnOnce(&mut Console) -> R,
@@ -87,9 +96,14 @@ struct Console {
     scrollback: [[u8; WIDTH]; SCROLLBACK_LINES],
     scroll_head: usize,
     scroll_count: usize,
+    scroll_position: usize, // برای track کردن scroll position
     esc_active: bool,
     esc_buf: [u8; ESC_BUF_LEN],
     esc_len: usize,
+    command_history: [[u8; WIDTH]; 50], // command history buffer
+    command_count: usize,
+    command_head: usize,
+    current_command_idx: usize,
 }
 
 impl Console {
@@ -102,9 +116,14 @@ impl Console {
             scrollback: [[b' '; WIDTH]; SCROLLBACK_LINES],
             scroll_head: 0,
             scroll_count: 0,
+            scroll_position: 0,
             esc_active: false,
             esc_buf: [0; ESC_BUF_LEN],
             esc_len: 0,
+            command_history: [[b' '; WIDTH]; 50],
+            command_count: 0,
+            command_head: 0,
+            current_command_idx: 0,
         }
     }
 
@@ -323,6 +342,50 @@ impl Console {
         self.clear_to_line_end();
         for row in self.row + 1..HEIGHT {
             self.clear_row(row);
+        }
+    }
+
+    fn scroll_up_page(&mut self) {
+        // Simple page scroll - just increment scroll position
+        if self.scroll_position < self.scroll_count {
+            self.scroll_position = self.scroll_position.saturating_add(HEIGHT);
+            self.redraw_from_scrollback();
+        }
+    }
+
+    fn scroll_down_page(&mut self) {
+        // Simple page scroll - just decrement scroll position
+        if self.scroll_position >= HEIGHT {
+            self.scroll_position -= HEIGHT;
+        } else {
+            self.scroll_position = 0;
+        }
+        self.redraw_from_scrollback();
+    }
+
+    fn redraw_from_scrollback(&mut self) {
+        if self.scroll_position == 0 {
+            // بازگشت به حالت عادی - نمایش آخرین خطوط
+            self.clear();
+            self.row = 0;
+            self.col = 0;
+        } else {
+            // نمایش خطوط بر اساس scroll position
+            self.clear();
+            let lines_to_show = HEIGHT.min(self.scroll_position);
+            let start_idx = self.scroll_count - self.scroll_position;
+
+            self.row = 0;
+            for i in 0..lines_to_show {
+                let line_idx =
+                    (self.scroll_head + SCROLLBACK_LINES - self.scroll_count + start_idx + i)
+                        % SCROLLBACK_LINES;
+                for col in 0..WIDTH {
+                    self.write_cell(self.row, col, self.scrollback[line_idx][col]);
+                }
+                self.row += 1;
+            }
+            self.col = 0;
         }
     }
 }

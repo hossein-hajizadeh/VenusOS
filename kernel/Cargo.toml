@@ -1,3 +1,4 @@
+
 [package]
 name = "kernel"
 version = "0.1.0"
@@ -7,6 +8,12 @@ build = "build.rs"
 [lib]
 path = "src/lib.rs"
 crate-type = ["staticlib"]
+
+[profile.dev]
+panic = "abort"
+
+[profile.release]
+panic = "abort"
 
 [dependencies]
 x86_64 = "0.14"

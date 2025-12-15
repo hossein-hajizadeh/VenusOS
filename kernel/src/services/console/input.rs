@@ -47,6 +47,28 @@ pub(super) fn read_line_owned(prompt: &str) -> String {
 
 pub fn push_input_char(byte: u8) {
     let normalized = normalize_byte(byte);
+
+    // Handle special scroll keys (page scroll only)
+    match normalized {
+        0x12 => {
+            // Page Up - scroll page up
+            if let Some(console) = super::service::service_handle() {
+                let message = crate::kernel_core::ipc::ServiceMessage::new(12);
+                let _ = console.call(message); // ScrollPageUp opcode
+            }
+            return;
+        }
+        0x13 => {
+            // Page Down - scroll page down
+            if let Some(console) = super::service::service_handle() {
+                let message = crate::kernel_core::ipc::ServiceMessage::new(13);
+                let _ = console.call(message); // ScrollPageDown opcode
+            }
+            return;
+        }
+        _ => {}
+    }
+
     input_enqueue(normalized);
 }
 

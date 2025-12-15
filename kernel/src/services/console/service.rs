@@ -22,6 +22,8 @@ pub(super) enum ConsoleOpcode {
     ReadLine,
     WriteAt,
     WriteCharAt,
+    ScrollPageUp,
+    ScrollPageDown,
 }
 
 impl ConsoleOpcode {
@@ -41,6 +43,8 @@ impl ConsoleOpcode {
             x if x == Self::ReadLine as u16 => Some(Self::ReadLine),
             x if x == Self::WriteAt as u16 => Some(Self::WriteAt),
             x if x == Self::WriteCharAt as u16 => Some(Self::WriteCharAt),
+            x if x == Self::ScrollPageUp as u16 => Some(Self::ScrollPageUp),
+            x if x == Self::ScrollPageDown as u16 => Some(Self::ScrollPageDown),
             _ => None,
         }
     }
@@ -126,6 +130,7 @@ fn handle_console_message(message: ServiceMessage<'_>) -> ServiceResult<ServiceR
                 Err(ServiceError::InvalidPayload)
             }
         }
+
         ConsoleOpcode::WriteCharAt => {
             if let Some(bytes) = message.bytes {
                 if let Some(&byte) = bytes.first() {
@@ -134,6 +139,14 @@ fn handle_console_message(message: ServiceMessage<'_>) -> ServiceResult<ServiceR
                 }
             }
             Err(ServiceError::InvalidPayload)
+        }
+        ConsoleOpcode::ScrollPageUp => {
+            state::scroll_up_page();
+            Ok(ServiceResponse::None)
+        }
+        ConsoleOpcode::ScrollPageDown => {
+            state::scroll_down_page();
+            Ok(ServiceResponse::None)
         }
     }
 }
