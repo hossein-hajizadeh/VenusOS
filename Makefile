@@ -44,8 +44,29 @@ iso: build $(KERNEL_ELF)
 	cp boot/grub.cfg iso_root/boot/grub/grub.cfg
 	grub-mkrescue -o VenusOS.iso iso_root
 
+
 run: iso $(DISK_IMG)
 	qemu-system-x86_64 -cdrom VenusOS.iso -drive format=raw,file=$(DISK_IMG),if=ide -serial stdio -m 512M
+
+# Debug builds with GDB and QEMU monitor
+debug: iso $(DISK_IMG)
+	qemu-system-x86_64 -cdrom VenusOS.iso -drive format=raw,file=$(DISK_IMG),if=ide \
+	-serial stdio -m 512M -S -s -monitor telnet:127.0.0.1:4444,server,nowait
+
+# QEMU monitor in separate terminal
+debug-monitor: iso $(DISK_IMG)
+	qemu-system-x86_64 -cdrom VenusOS.iso -drive format=raw,file=$(DISK_IMG),if=ide \
+	-serial stdio -m 512M -S -s -monitor telnet:127.0.0.1:4444,server,nowait &
+	@echo "QEMU Monitor running on telnet://127.0.0.1:4444"
+	@echo "Connect with: telnet 127.0.0.1 4444"
+
+# GDB debugging
+debug-gdb: iso $(DISK_IMG)
+	qemu-system-x86_64 -cdrom VenusOS.iso -drive format=raw,file=$(DISK_IMG),if=ide \
+	-serial stdio -m 512M -S -s &
+	@echo "GDB server running on port 1234"
+	@echo "Connect with: gdb kernel.elf"
+	@echo "Then in GDB: target remote localhost:1234"
 
 $(DISK_IMG):
 	qemu-img create -f raw $(DISK_IMG) $(DISK_SIZE)
