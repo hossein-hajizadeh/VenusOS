@@ -1,13 +1,13 @@
+use ::x86_64::registers::control::Cr3;
 use alloc::format;
 use core::sync::atomic::{AtomicU16, Ordering};
 use spin::Mutex;
-use x86_64::registers::control::Cr3;
 
 use crate::trace_info;
 
+pub use crate::kernel_core::execution::*;
 pub mod address_space;
 pub mod types;
-pub mod user_entry;
 pub mod user_processes_test;
 
 pub use address_space::{

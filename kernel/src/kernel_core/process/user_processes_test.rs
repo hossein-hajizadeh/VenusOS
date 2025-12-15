@@ -1,5 +1,4 @@
-use crate::kernel_core::process::user_entry::setup_user_stack;
-use crate::kernel_core::syscall::{SyscallArgs, SyscallNumber};
+use crate::kernel_core::execution::mapping::setup_user_stack;
 use crate::trace_info;
 
 /// A simple user process that prints "Hello World"
@@ -34,7 +33,8 @@ pub fn test_user_space() {
             );
 
             // Test 2: Setup user stack
-            match crate::kernel_core::process::user_entry::setup_user_stack(&space) {
+
+            match crate::kernel_core::execution::mapping::setup_user_stack(&space) {
                 Ok(_) => crate::trace_info!("[USER_TEST] User stack setup successful"),
                 Err(err) => {
                     crate::trace_info!("[USER_TEST] User stack setup failed: {:?}", err);
