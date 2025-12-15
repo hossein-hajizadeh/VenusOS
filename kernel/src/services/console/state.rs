@@ -1,7 +1,6 @@
 use core::{
     arch::asm,
     hint::spin_loop,
-    ptr,
     sync::atomic::{AtomicBool, Ordering},
 };
 
@@ -202,12 +201,12 @@ impl Console {
         self.row += 1;
 
         if self.row >= HEIGHT {
-            self.scroll_up();
             self.row = HEIGHT - 1;
         }
 
         self.current_line = [b' '; WIDTH];
-        self.scroll_position = 0; // return to live mode
+        self.scroll_position = 0;
+        self.redraw_live();
     }
 
     fn backspace(&mut self) {
@@ -222,15 +221,6 @@ impl Console {
         self.col += 1;
         if self.col >= WIDTH {
             self.newline();
-        }
-    }
-
-    fn scroll_up(&mut self) {
-        unsafe {
-            ptr::copy(VGA_BUFFER.add(WIDTH), VGA_BUFFER, WIDTH * (HEIGHT - 1));
-            for col in 0..WIDTH {
-                self.write_cell(HEIGHT - 1, col, b' ');
-            }
         }
     }
 
@@ -290,8 +280,9 @@ impl Console {
             self.clear_row(row);
         }
 
-        let lines = self.scroll_count.min(HEIGHT);
-        let start = self.scroll_count - lines;
+        // تعداد خطوطی که از scrollback نمایش می‌دهیم
+        let history_lines = self.scroll_count.min(HEIGHT - 1);
+        let start = self.scroll_count - history_lines;
 
         let oldest = if self.scroll_count < SCROLLBACK_LINES {
             0
@@ -299,16 +290,21 @@ impl Console {
             (self.scroll_head + SCROLLBACK_LINES - self.scroll_count) % SCROLLBACK_LINES
         };
 
-        self.row = 0;
-        for i in 0..lines {
+        // رسم scrollback
+        for i in 0..history_lines {
             let idx = (oldest + start + i) % SCROLLBACK_LINES;
             for col in 0..WIDTH {
-                self.write_cell(self.row, col, self.scrollback[idx][col]);
+                self.write_cell(i, col, self.scrollback[idx][col]);
             }
-            self.row += 1;
         }
 
-        self.col = 0;
+        // ✅ رسم خط زنده در آخرین سطر
+        let live_row = HEIGHT - 1;
+        for col in 0..WIDTH {
+            self.write_cell(live_row, col, self.current_line[col]);
+        }
+
+        self.row = live_row;
     }
 
     fn redraw_from_scrollback(&mut self) {
@@ -335,7 +331,11 @@ impl Console {
             self.row += 1;
         }
 
-        self.col = 0;
+        self.col = self
+            .current_line
+            .iter()
+            .position(|&c| c == b' ')
+            .unwrap_or(WIDTH);
     }
 
     fn process_escape(&mut self, byte: u8) -> bool {
@@ -349,6 +349,6 @@ impl Console {
     fn set_position(&mut self, row: usize, col: usize) {
         self.row = row.min(HEIGHT - 1);
         self.col = col.min(WIDTH - 1);
-        self.current_line = [b' '; WIDTH];
+        // ❌ current_line دیگر پاک نمی‌شود
     }
 }
