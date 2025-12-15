@@ -35,14 +35,19 @@ pub fn start() {
                 "hello" => test_commands::create_hello_process(&console),
                 "test_user_space" | "tus"|  "est_user_space" => test_commands::test_user_space_functionality(&console),
                 "clear" => console.clear(),
-                "shutdown" | "poweroff" => {
+                "shutdown" | "poweroff"| "q" => {
                     console.write_line("Shutting down...");
                     trace_info!("[SHELL] shutdown requested");
                     arch::shutdown();
                 }
+
                 cmd if cmd.starts_with("mem_test ") || cmd.starts_with("page_table ") || cmd.starts_with("memory_map ") => {
                     let parts: Vec<&str> = command.split_whitespace().collect();
                     debug_commands::handle_memory_command(&console, &parts);
+                }
+                cmd if cmd.starts_with("trace ") => {
+                    let parts: Vec<&str> = command.split_whitespace().collect();
+                    debug_commands::handle_trace_command(&console, &parts);
                 }
                 _ => console.writeline("Unknown command."),
             }

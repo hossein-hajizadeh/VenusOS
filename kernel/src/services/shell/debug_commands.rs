@@ -1,5 +1,9 @@
 use crate::{
     kernel_core::{memory::mem, scheduler},
+    libs::trace::{
+        clear_filters, dump_filtered, dump_recent_with_timestamp, get_buffer_stats,
+        set_filter_level, set_filter_pattern, set_level, Level,
+    },
     services::console::ConsoleClient,
     trace_info, trace_warn,
 };
@@ -397,6 +401,115 @@ pub fn handle_memory_command(console: &ConsoleClient, args: &[&str]) {
 
         _ => {
             console.write_line(&format!("[DEBUG] Unknown memory command: {}", args[0]));
+        }
+    }
+}
+
+/// Show trace buffer statistics
+pub fn show_trace_stats(console: &ConsoleClient) {
+    let (total_writes, current_count, current_level) = get_buffer_stats();
+    let level_name = match Level::from_u8(current_level) {
+        Level::Error => "ERROR",
+        Level::Warn => "WARN",
+        Level::Info => "INFO",
+        Level::Debug => "DEBUG",
+    };
+
+    console.write_line("[TRACE_STATS] === Trace Buffer Statistics ===");
+    console.write_line(&format!("Total log writes: {}", total_writes));
+    console.write_line(&format!("Current entries: {}/256", current_count));
+    console.write_line(&format!("Current log level: {}", level_name));
+
+    console.write_line(&format!(
+        "Buffer utilization: {}%",
+        (current_count * 100) / 256
+    ));
+}
+
+/// Show recent trace entries with timestamps
+pub fn show_recent_traces(console: &ConsoleClient, count: usize) {
+    console.write_line(&format!(
+        "[TRACE_DUMP] Showing last {} trace entries:",
+        count
+    ));
+    console.write_line("Timestamp | Level | Message");
+    console.write_line("----------|-------|--------");
+
+    dump_filtered(|level, timestamp, message| {
+        let level_str = match level {
+            Level::Error => "ERROR",
+            Level::Warn => "WARN",
+            Level::Info => "INFO",
+            Level::Debug => "DEBUG",
+        };
+
+        console.write_line(&format!("{:8} | {:5} | {}", timestamp, level_str, message));
+    });
+}
+
+/// Parse and execute trace control commands
+pub fn handle_trace_command(console: &ConsoleClient, args: &[&str]) {
+    if args.len() == 0 {
+        console.write_line("[TRACE] Usage: trace stats | level <level> | filter <pattern> | clear | recent [count]");
+        console.write_line("[TRACE] Levels: error, warn, info, debug");
+        return;
+    }
+
+    match args[0] {
+        "stats" => {
+            show_trace_stats(console);
+        }
+
+        "level" => {
+            if args.len() != 2 {
+                console.write_line("[TRACE] Usage: trace level <level>");
+                console.write_line("[TRACE] Levels: error, warn, info, debug");
+                return;
+            }
+
+            let level = match args[1] {
+                "error" => Some(Level::Error),
+                "warn" => Some(Level::Warn),
+                "info" => Some(Level::Info),
+                "debug" => Some(Level::Debug),
+                _ => {
+                    console.write_line("[TRACE] Invalid level. Use: error, warn, info, debug");
+                    return;
+                }
+            };
+
+            set_level(level.unwrap());
+            console.write_line(&format!("[TRACE] Log level set to {}", args[1]));
+        }
+
+        "filter" => {
+            if args.len() < 2 {
+                console.write_line("[TRACE] Usage: trace filter <pattern>");
+                return;
+            }
+
+            let pattern = args[1];
+            set_filter_pattern(pattern);
+            console.write_line(&format!("[TRACE] Pattern filter set to: {}", pattern));
+        }
+
+        "clear" => {
+            clear_filters();
+            console.write_line("[TRACE] All filters cleared");
+        }
+
+        "recent" => {
+            let count = if args.len() > 1 {
+                args[1].parse::<usize>().unwrap_or(10)
+            } else {
+                10
+            };
+
+            show_recent_traces(console, count);
+        }
+
+        _ => {
+            console.write_line(&format!("[TRACE] Unknown command: {}", args[0]));
         }
     }
 }

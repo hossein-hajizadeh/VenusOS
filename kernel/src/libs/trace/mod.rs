@@ -6,7 +6,27 @@ use core::{
     sync::atomic::{AtomicBool, AtomicU8, AtomicUsize, Ordering},
 };
 
-use crate::drivers::serial;
+use crate::drivers::{keyboard, serial};
+
+/// Timer for timestamps - simple counter based implementation
+static TIMESTAMP_COUNTER: AtomicUsize = AtomicUsize::new(0);
+
+#[derive(Clone, Copy)]
+struct Timestamp {
+    value: usize,
+}
+
+impl Timestamp {
+    fn new() -> Self {
+        Self {
+            value: TIMESTAMP_COUNTER.fetch_add(1, Ordering::Relaxed),
+        }
+    }
+
+    fn as_usize(&self) -> usize {
+        self.value
+    }
+}
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 #[repr(u8)]
@@ -18,7 +38,7 @@ pub enum Level {
 }
 
 impl Level {
-    fn as_str(&self) -> &'static str {
+    pub fn as_str(&self) -> &'static str {
         match self {
             Level::Error => "ERR",
             Level::Warn => "WRN",
@@ -27,7 +47,7 @@ impl Level {
         }
     }
 
-    fn from_u8(value: u8) -> Self {
+    pub fn from_u8(value: u8) -> Self {
         match value {
             0 => Level::Error,
             1 => Level::Warn,
@@ -39,6 +59,66 @@ impl Level {
 
 static LOG_LEVEL: AtomicU8 = AtomicU8::new(Level::Info as u8);
 static LOG_BUFFER: LogBuffer = LogBuffer::new();
+
+/// Simple filter structure for log filtering
+struct LogFilter {
+    level_filter: Option<Level>,
+    pattern: [u8; 64], // Simple string pattern
+    pattern_len: u8,
+    enabled: bool,
+}
+
+impl LogFilter {
+    const fn new() -> Self {
+        Self {
+            level_filter: None,
+            pattern: [0; 64],
+            pattern_len: 0,
+            enabled: false,
+        }
+    }
+
+    fn set_level_filter(&mut self, level: Option<Level>) {
+        self.level_filter = level;
+    }
+
+    fn set_pattern(&mut self, pattern: &str) {
+        let bytes = pattern.as_bytes();
+        let len = bytes.len().min(63);
+        self.pattern[..len].copy_from_slice(&bytes[..len]);
+        self.pattern_len = len as u8;
+        self.enabled = len > 0;
+    }
+
+    fn matches(&self, level: Level, message: &str) -> bool {
+        if !self.enabled {
+            return true;
+        }
+
+        if let Some(filter_level) = self.level_filter {
+            if (level as u8) < (filter_level as u8) {
+                return false;
+            }
+        }
+
+        if self.pattern_len > 0 {
+            let pattern_str =
+                str::from_utf8(&self.pattern[..self.pattern_len as usize]).unwrap_or("");
+            if !message.contains(pattern_str) {
+                return false;
+            }
+        }
+
+        true
+    }
+}
+
+static mut GLOBAL_FILTER: LogFilter = LogFilter {
+    level_filter: None,
+    pattern: [0; 64],
+    pattern_len: 0,
+    enabled: false,
+};
 
 pub fn set_level(level: Level) {
     LOG_LEVEL.store(level as u8, Ordering::Relaxed);
@@ -66,11 +146,51 @@ fn serial_log(level: Level, msg: &str) {
     let _ = logger.write_str("\n");
 }
 
-pub fn dump_recent<F>(mut sink: F)
+/// Dump with timestamp information
+pub fn dump_recent_with_timestamp<F>(mut sink: F)
 where
-    F: FnMut(Level, &str),
+    F: FnMut(Level, usize, &str),
 {
-    LOG_BUFFER.dump(|level, text| sink(level, text));
+    LOG_BUFFER.dump_with_timestamp(sink);
+}
+
+/// Get buffer statistics
+pub fn get_buffer_stats() -> (usize, usize, u8) {
+    LOG_BUFFER.get_stats()
+}
+
+/// Set level filter for logs
+pub fn set_filter_level(level: Option<Level>) {
+    unsafe {
+        GLOBAL_FILTER.set_level_filter(level);
+    }
+}
+
+/// Set pattern filter for logs (simple substring match)
+pub fn set_filter_pattern(pattern: &str) {
+    unsafe {
+        GLOBAL_FILTER.set_pattern(pattern);
+    }
+}
+
+/// Clear all filters
+pub fn clear_filters() {
+    unsafe {
+        GLOBAL_FILTER.set_level_filter(None);
+        GLOBAL_FILTER.set_pattern("");
+    }
+}
+
+/// Dump with filtering support
+pub fn dump_filtered<F>(mut sink: F)
+where
+    F: FnMut(Level, usize, &str),
+{
+    LOG_BUFFER.dump_with_timestamp(|level, timestamp, message| unsafe {
+        if GLOBAL_FILTER.matches(level, message) {
+            sink(level, timestamp, message);
+        }
+    });
 }
 
 #[macro_export]
@@ -101,13 +221,44 @@ macro_rules! trace_error {
     }};
 }
 
-const LOG_CAPACITY: usize = 128;
-const LOG_LINE_LEN: usize = 160;
+/// Trace macro with file and line information (for debugging)
+#[macro_export]
+macro_rules! trace_detailed {
+    ($level:expr, $($arg:tt)*) => {{
+        let location = format!("{}:{}:{}", file!(), line!(), column!());
+        let formatted = format!("[{}] {}", location, core::format_args!($($arg)*));
+        crate::libs::trace::log($level, core::format_args!("{}", formatted));
+    }};
+}
+
+/// Error macro with location information
+#[macro_export]
+macro_rules! trace_error_with_location {
+    ($($arg:tt)*) => {{
+        let location = format!("{}:{}", file!(), line!());
+        let formatted = format!("ERROR at {} - {}", location, core::format_args!($($arg)*));
+        crate::libs::trace::log(crate::libs::trace::Level::Error, core::format_args!("{}", formatted));
+    }};
+}
+
+/// Trace macro with condition
+#[macro_export]
+macro_rules! trace_if {
+    ($condition:expr, $level:expr, $($arg:tt)*) => {{
+        if $condition {
+            crate::libs::trace::log($level, core::format_args!($($arg)*));
+        }
+    }};
+}
+
+const LOG_CAPACITY: usize = 256; // Increased from 128
+const LOG_LINE_LEN: usize = 200; // Increased from 160
 
 struct LogBuffer {
     lock: AtomicBool,
     head: AtomicUsize,
     levels: UnsafeCell<[u8; LOG_CAPACITY]>,
+    timestamps: UnsafeCell<[usize; LOG_CAPACITY]>,
     lengths: UnsafeCell<[u8; LOG_CAPACITY]>,
     data: UnsafeCell<[[u8; LOG_LINE_LEN]; LOG_CAPACITY]>,
 }
@@ -120,6 +271,7 @@ impl LogBuffer {
             lock: AtomicBool::new(false),
             head: AtomicUsize::new(0),
             levels: UnsafeCell::new([0; LOG_CAPACITY]),
+            timestamps: UnsafeCell::new([0; LOG_CAPACITY]),
             lengths: UnsafeCell::new([0; LOG_CAPACITY]),
             data: UnsafeCell::new([[0; LOG_LINE_LEN]; LOG_CAPACITY]),
         }
@@ -128,8 +280,12 @@ impl LogBuffer {
     fn push(&self, level: Level, message: &FixedMessage) {
         let _guard = LogLock::new(&self.lock);
         let idx = self.head.fetch_add(1, Ordering::Relaxed) % LOG_CAPACITY;
+        let timestamp = Timestamp::new().as_usize();
+
         unsafe {
             (*self.levels.get())[idx] = level as u8;
+            (*self.timestamps.get())[idx] = timestamp;
+
             let slice = message.as_bytes();
             let len = slice.len().min(LOG_LINE_LEN);
             (*self.lengths.get())[idx] = len as u8;
@@ -141,9 +297,9 @@ impl LogBuffer {
         }
     }
 
-    fn dump<F>(&self, mut sink: F)
+    fn dump_with_timestamp<F>(&self, mut sink: F)
     where
-        F: FnMut(Level, &str),
+        F: FnMut(Level, usize, &str),
     {
         let _guard = LogLock::new(&self.lock);
         let head = self.head.load(Ordering::Acquire);
@@ -154,13 +310,23 @@ impl LogBuffer {
             if len == 0 || len > LOG_LINE_LEN {
                 continue;
             }
+
             let level = Level::from_u8(unsafe { (*self.levels.get())[idx] });
+            let timestamp = unsafe { (*self.timestamps.get())[idx] };
             let storage = unsafe { &(*self.data.get())[idx] };
             let bytes = &storage[..len];
             if let Ok(text) = str::from_utf8(bytes) {
-                sink(level, text);
+                sink(level, timestamp, text);
             }
         }
+    }
+
+    fn get_stats(&self) -> (usize, usize, u8) {
+        let _guard = LogLock::new(&self.lock);
+        let head = self.head.load(Ordering::Acquire);
+        let count = LOG_CAPACITY.min(head);
+        let current_level = LOG_LEVEL.load(Ordering::Relaxed);
+        (head, count, current_level)
     }
 }
 
