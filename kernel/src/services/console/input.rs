@@ -1,11 +1,7 @@
-use alloc::string::String;
-use core::{
-    hint::spin_loop,
-    sync::atomic::{AtomicBool, Ordering},
-};
-use x86_64::instructions::interrupts;
+use core::hint::spin_loop;
+use core::sync::atomic::{AtomicBool, Ordering};
 
-use super::state;
+use crate::services::console::state;
 
 const INPUT_QUEUE_SIZE: usize = 256;
 
@@ -14,92 +10,45 @@ static mut INPUT_BUFFER: [u8; INPUT_QUEUE_SIZE] = [0; INPUT_QUEUE_SIZE];
 static mut INPUT_HEAD: usize = 0;
 static mut INPUT_TAIL: usize = 0;
 
-pub(super) fn read_line(prompt: &str, buffer: &mut [u8]) -> usize {
-    state::write(prompt);
-    read_into(buffer)
-}
-
-#[allow(dead_code)]
-pub(super) fn read_line_owned(prompt: &str) -> String {
-    state::write(prompt);
-    let mut buf = String::new();
-    loop {
-        let byte = read_input_char_blocking();
-        match byte {
-            b'\n' => {
-                state::write_byte(b'\n');
-                break;
-            }
-            b'\x08' | 0x7F => {
-                if buf.pop().is_some() {
-                    state::write_byte(b'\x08');
-                }
-            }
-            byte if byte.is_ascii() && !byte.is_ascii_control() => {
-                buf.push(byte as char);
-                state::write_byte(byte);
-            }
-            _ => {}
-        }
-    }
-    buf
-}
+// PUBLIC API
 
 pub fn push_input_char(byte: u8) {
-    let normalized = normalize_byte(byte);
-
-    // Handle special scroll keys (page scroll only)
-    match normalized {
+    match byte {
         0x12 => {
-            // Page Up - scroll page up
-            if let Some(console) = super::service::service_handle() {
-                let message = crate::kernel_core::ipc::ServiceMessage::new(12);
-                let _ = console.call(message); // ScrollPageUp opcode
-            }
+            state::scroll_up_page();
             return;
         }
         0x13 => {
-            // Page Down - scroll page down
-            if let Some(console) = super::service::service_handle() {
-                let message = crate::kernel_core::ipc::ServiceMessage::new(13);
-                let _ = console.call(message); // ScrollPageDown opcode
-            }
+            state::scroll_down_page();
             return;
         }
         _ => {}
     }
 
-    input_enqueue(normalized);
+    input_enqueue(byte);
 }
 
-fn read_input_char_blocking() -> u8 {
-    loop {
-        if let Some(byte) = input_dequeue() {
-            return byte;
-        }
-        // Use HLT instruction for better power efficiency and compatibility
-        x86_64::instructions::hlt();
-    }
+pub fn read_line(prompt: &str, buffer: &mut [u8]) -> usize {
+    state::write(prompt);
+    read_into(buffer)
 }
+
+// INTERNAL
 
 fn read_into(buffer: &mut [u8]) -> usize {
     let mut len = 0usize;
+
     loop {
-        let byte = read_input_char_blocking();
+        let byte = read_char_blocking();
         match byte {
             b'\n' => {
                 state::write_byte(b'\n');
                 break;
             }
             b'\x03' => {
-                // ETX (Ctrl+C)
-                // Special handling for Ctrl+C - clear buffer and return
-                buffer[0] = byte;
-                len = 1;
-                state::write_byte(b'^');
-                state::write_byte(b'C');
-                state::write_byte(b'\n');
-                break;
+                buffer[0] = b'\x03';
+                state::write("^C\n");
+                return 1;
             }
             b'\x08' | 0x7F => {
                 if len > 0 {
@@ -117,13 +66,16 @@ fn read_into(buffer: &mut [u8]) -> usize {
             _ => {}
         }
     }
+
     len
 }
 
-const fn normalize_byte(byte: u8) -> u8 {
-    match byte {
-        b'\r' => b'\n',
-        _ => byte,
+fn read_char_blocking() -> u8 {
+    loop {
+        if let Some(b) = input_dequeue() {
+            return b;
+        }
+        x86_64::instructions::hlt();
     }
 }
 

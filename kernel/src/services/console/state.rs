@@ -12,6 +12,8 @@ const HEIGHT: usize = 25;
 const SCROLLBACK_LINES: usize = 2000;
 const ESC_BUF_LEN: usize = 16;
 
+// PUBLIC API
+
 pub(super) fn clear() {
     with_console(|c| c.clear());
 }
@@ -69,6 +71,8 @@ pub(super) fn scroll_down_page() {
     with_console(|c| c.scroll_down_page());
 }
 
+// LOCKING
+
 fn with_console<F, R>(f: F) -> R
 where
     F: FnOnce(&mut Console) -> R,
@@ -88,22 +92,23 @@ where
 static LOCK: AtomicBool = AtomicBool::new(false);
 static mut CONSOLE: Console = Console::new();
 
+// CONSOLE
+
 struct Console {
     row: usize,
     col: usize,
     color: u8,
+
     current_line: [u8; WIDTH],
+
     scrollback: [[u8; WIDTH]; SCROLLBACK_LINES],
     scroll_head: usize,
     scroll_count: usize,
-    scroll_position: usize, // برای track کردن scroll position
+    scroll_position: usize,
+
     esc_active: bool,
     esc_buf: [u8; ESC_BUF_LEN],
     esc_len: usize,
-    command_history: [[u8; WIDTH]; 50], // command history buffer
-    command_count: usize,
-    command_head: usize,
-    current_command_idx: usize,
 }
 
 impl Console {
@@ -112,18 +117,17 @@ impl Console {
             row: 0,
             col: 0,
             color: 0x0F,
+
             current_line: [b' '; WIDTH],
+
             scrollback: [[b' '; WIDTH]; SCROLLBACK_LINES],
             scroll_head: 0,
             scroll_count: 0,
             scroll_position: 0,
+
             esc_active: false,
             esc_buf: [0; ESC_BUF_LEN],
             esc_len: 0,
-            command_history: [[b' '; WIDTH]; 50],
-            command_count: 0,
-            command_head: 0,
-            current_command_idx: 0,
         }
     }
 
@@ -132,7 +136,7 @@ impl Console {
             self.clear_row(row);
         }
         self.set_position(0, 0);
-        self.current_line = [b' '; WIDTH];
+        self.scroll_position = 0;
     }
 
     fn clear_row(&mut self, row: usize) {
@@ -142,14 +146,26 @@ impl Console {
         for col in 0..WIDTH {
             self.write_cell(row, col, b' ');
         }
-        if row == self.row {
-            self.current_line = [b' '; WIDTH];
-        }
     }
 
     fn write_str(&mut self, s: &str) {
-        for byte in s.bytes() {
-            self.write_byte(byte);
+        for b in s.bytes() {
+            self.write_byte(b);
+        }
+    }
+
+    fn write_str_at(&mut self, row: usize, col: usize, s: &str) {
+        for (i, b) in s.bytes().enumerate() {
+            let c = col + i;
+            if row < HEIGHT && c < WIDTH {
+                self.write_cell(row, c, b);
+            }
+        }
+    }
+
+    fn write_char_at(&mut self, row: usize, col: usize, ch: char) {
+        if row < HEIGHT && col < WIDTH && ch.is_ascii() {
+            self.write_cell(row, col, ch as u8);
         }
     }
 
@@ -168,16 +184,8 @@ impl Console {
                 self.esc_len = 0;
             }
             b'\n' => self.newline(),
-            b'\r' => {
-                self.col = 0;
-            }
+            b'\r' => self.col = 0,
             b'\x08' | 0x7F => self.backspace(),
-            b'\t' => {
-                let next_tab = ((self.col / 4) + 1) * 4;
-                while self.col < next_tab {
-                    self.write_byte(b' ');
-                }
-            }
             byte if byte.is_ascii() => {
                 self.record_char(byte);
                 self.write_cell(self.row, self.col, byte);
@@ -187,71 +195,24 @@ impl Console {
         }
     }
 
-    fn process_escape(&mut self, byte: u8) -> bool {
-        if self.esc_len < ESC_BUF_LEN {
-            self.esc_buf[self.esc_len] = byte;
-            self.esc_len += 1;
-        }
-
-        if byte.is_ascii_alphabetic() {
-            self.execute_escape();
-            return true;
-        }
-        false
-    }
-
-    fn execute_escape(&mut self) {
-        if self.esc_len == 0 {
-            return;
-        }
-
-        if self.esc_buf[0] != b'[' {
-            return;
-        }
-
-        let command = self.esc_buf[self.esc_len - 1];
-        let params = &self.esc_buf[1..self.esc_len - 1];
-
-        match command {
-            b'J' => {
-                let mode = parse_param(params).unwrap_or(0);
-                if mode == 2 {
-                    self.clear();
-                } else if mode == 0 {
-                    self.clear_to_end_of_screen();
-                }
-            }
-            b'K' => {
-                self.clear_to_line_end();
-            }
-            b'H' | b'f' => {
-                let (row, col) = parse_row_col(params);
-                self.set_position(row, col);
-            }
-            _ => {}
-        }
-    }
-
     fn newline(&mut self) {
         self.commit_line();
         self.col = 0;
         self.row += 1;
+
         if self.row >= HEIGHT {
             self.scroll_up();
             self.row = HEIGHT - 1;
         }
+
         self.current_line = [b' '; WIDTH];
+        self.scroll_position = 0;
     }
 
     fn backspace(&mut self) {
         if self.col > 0 {
             self.col -= 1;
-        } else if self.row > 0 {
-            self.row -= 1;
-            self.col = WIDTH - 1;
-        }
-        self.write_cell(self.row, self.col, b' ');
-        if self.col < WIDTH {
+            self.write_cell(self.row, self.col, b' ');
             self.current_line[self.col] = b' ';
         }
     }
@@ -272,27 +233,6 @@ impl Console {
         }
     }
 
-    fn write_str_at(&mut self, row: usize, col: usize, s: &str) {
-        for (i, byte) in s.bytes().enumerate() {
-            let target_col = col + i;
-            if row < HEIGHT && target_col < WIDTH {
-                self.write_cell(row, target_col, byte);
-            }
-        }
-    }
-
-    fn write_char_at(&mut self, row: usize, col: usize, ch: char) {
-        if row < HEIGHT && col < WIDTH && ch.is_ascii() {
-            self.write_cell(row, col, ch as u8);
-        }
-    }
-
-    fn set_position(&mut self, row: usize, col: usize) {
-        self.row = row.min(HEIGHT - 1);
-        self.col = col.min(WIDTH - 1);
-        self.current_line = [b' '; WIDTH];
-    }
-
     fn write_cell(&self, row: usize, col: usize, byte: u8) {
         let entry = ((self.color as u16) << 8) | byte as u16;
         unsafe {
@@ -300,21 +240,10 @@ impl Console {
         }
     }
 
-    fn fill_screen(&mut self, byte: u8, color: u8) {
-        let entry = ((color as u16) << 8) | byte as u16;
-        unsafe {
-            for idx in 0..(WIDTH * HEIGHT) {
-                VGA_BUFFER.add(idx).write_volatile(entry);
-            }
-        }
-    }
-
     fn blink(&mut self) {
-        self.fill_screen(b' ', 0xF7);
         for _ in 0..5_000_000 {
             unsafe { asm!("nop") };
         }
-        self.clear();
     }
 
     fn record_char(&mut self, byte: u8) {
@@ -331,88 +260,61 @@ impl Console {
         }
     }
 
-    fn clear_to_line_end(&mut self) {
-        for col in self.col..WIDTH {
-            self.write_cell(self.row, col, b' ');
-            self.current_line[col] = b' ';
-        }
-    }
-
-    fn clear_to_end_of_screen(&mut self) {
-        self.clear_to_line_end();
-        for row in self.row + 1..HEIGHT {
-            self.clear_row(row);
-        }
-    }
-
     fn scroll_up_page(&mut self) {
-        // Simple page scroll - just increment scroll position
-        if self.scroll_position < self.scroll_count {
-            self.scroll_position = self.scroll_position.saturating_add(HEIGHT);
-            self.redraw_from_scrollback();
+        if self.scroll_count <= HEIGHT {
+            return;
         }
+        let max = self.scroll_count - HEIGHT;
+        self.scroll_position = (self.scroll_position + HEIGHT).min(max);
+        self.redraw_from_scrollback();
     }
 
     fn scroll_down_page(&mut self) {
-        // Simple page scroll - just decrement scroll position
-        if self.scroll_position >= HEIGHT {
-            self.scroll_position -= HEIGHT;
-        } else {
-            self.scroll_position = 0;
+        if self.scroll_position == 0 {
+            return;
         }
+        self.scroll_position = self.scroll_position.saturating_sub(HEIGHT);
         self.redraw_from_scrollback();
     }
 
     fn redraw_from_scrollback(&mut self) {
-        if self.scroll_position == 0 {
-            // بازگشت به حالت عادی - نمایش آخرین خطوط
-            self.clear();
-            self.row = 0;
-            self.col = 0;
+        for row in 0..HEIGHT {
+            self.clear_row(row);
+        }
+
+        let end = self.scroll_count.saturating_sub(self.scroll_position);
+        let start = end.saturating_sub(HEIGHT);
+        let lines = end - start;
+
+        let oldest = if self.scroll_count < SCROLLBACK_LINES {
+            0
         } else {
-            // نمایش خطوط بر اساس scroll position
-            self.clear();
-            let lines_to_show = HEIGHT.min(self.scroll_position);
-            let start_idx = self.scroll_count - self.scroll_position;
+            (self.scroll_head + SCROLLBACK_LINES - self.scroll_count) % SCROLLBACK_LINES
+        };
 
-            self.row = 0;
-            for i in 0..lines_to_show {
-                let line_idx =
-                    (self.scroll_head + SCROLLBACK_LINES - self.scroll_count + start_idx + i)
-                        % SCROLLBACK_LINES;
-                for col in 0..WIDTH {
-                    self.write_cell(self.row, col, self.scrollback[line_idx][col]);
-                }
-                self.row += 1;
+        self.row = 0;
+        for i in 0..lines {
+            let idx = (oldest + start + i) % SCROLLBACK_LINES;
+            for col in 0..WIDTH {
+                self.write_cell(self.row, col, self.scrollback[idx][col]);
             }
-            self.col = 0;
+            self.row += 1;
         }
-    }
-}
 
-fn parse_param(params: &[u8]) -> Option<usize> {
-    if params.is_empty() {
-        return None;
+        self.col = 0;
     }
-    let mut value = 0usize;
-    for &b in params {
-        if b < b'0' || b > b'9' {
-            return None;
+
+    fn process_escape(&mut self, byte: u8) -> bool {
+        if self.esc_len < ESC_BUF_LEN {
+            self.esc_buf[self.esc_len] = byte;
+            self.esc_len += 1;
         }
-        value = value * 10 + (b - b'0') as usize;
+        byte.is_ascii_alphabetic()
     }
-    Some(value)
-}
 
-fn parse_row_col(params: &[u8]) -> (usize, usize) {
-    if params.is_empty() {
-        return (0, 0);
+    fn set_position(&mut self, row: usize, col: usize) {
+        self.row = row.min(HEIGHT - 1);
+        self.col = col.min(WIDTH - 1);
+        self.current_line = [b' '; WIDTH];
     }
-    let mut split = params.splitn(2, |&b| b == b';');
-    let row_bytes = split.next().unwrap_or(&[]);
-    let col_bytes = split.next().unwrap_or(&[]);
-
-    let row = parse_param(row_bytes).unwrap_or(1).saturating_sub(1);
-    let col = parse_param(col_bytes).unwrap_or(1).saturating_sub(1);
-    (row.min(HEIGHT - 1), col.min(WIDTH - 1))
 }
