@@ -1,3 +1,4 @@
+use crate::services::console;
 use crate::{arch, kernel_core::scheduler, services::console::ConsoleClient, trace_info};
 use alloc::string::String;
 use core::str;
@@ -105,6 +106,7 @@ pub fn start() {
         }
 
         handle_command(command, &console);
+        console::push_history(command);
 
         trace_info!("[SHELL] command: {}", command);
         scheduler::maybe_yield();
