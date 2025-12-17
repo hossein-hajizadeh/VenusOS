@@ -4,7 +4,7 @@ mod service;
 mod state;
 
 pub use client::ConsoleClient;
-pub use input::{push_history, push_input_char};
+pub use input::{clear_completion, push_history, push_input_char, register_completion};
 pub use service::init;
 
 pub fn client() -> Option<ConsoleClient> {

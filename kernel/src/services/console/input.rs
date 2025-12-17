@@ -1,3 +1,4 @@
+use alloc::string::String;
 use core::hint::spin_loop;
 use core::sync::atomic::{AtomicBool, Ordering};
 
@@ -6,6 +7,7 @@ use crate::services::console::state;
 const INPUT_QUEUE_SIZE: usize = 256;
 const HISTORY_UP: u8 = 0x11;
 const HISTORY_DOWN: u8 = 0x14;
+const TAB_KEY: u8 = b'\t';
 
 static INPUT_LOCK: AtomicBool = AtomicBool::new(false);
 static mut INPUT_BUFFER: [u8; INPUT_QUEUE_SIZE] = [0; INPUT_QUEUE_SIZE];
@@ -32,6 +34,16 @@ pub fn push_input_char(byte: u8) {
 
 pub fn push_history(command: &str) {
     history::push(command);
+}
+
+pub type CompletionHandler = fn(&str) -> Option<String>;
+
+pub fn register_completion(handler: CompletionHandler) {
+    completion::register(handler);
+}
+
+pub fn clear_completion() {
+    completion::clear();
 }
 
 pub fn read_line(prompt: &str, buffer: &mut [u8]) -> usize {
@@ -107,6 +119,14 @@ fn read_into(buffer: &mut [u8]) -> usize {
                     len += 1;
                     history_cursor = None;
                     state::write_byte(byte);
+                }
+            }
+            TAB_KEY => {
+                if let Ok(current) = core::str::from_utf8(&buffer[..len]) {
+                    if let Some(replacement) = completion::complete(current) {
+                        history_cursor = None;
+                        replace_current_line(buffer, &mut len, &replacement);
+                    }
                 }
             }
             _ => {}
@@ -244,5 +264,29 @@ mod history {
 
     pub fn entry(index: usize) -> Option<String> {
         storage().lock().entry(index)
+    }
+}
+
+mod completion {
+    use super::CompletionHandler;
+    use alloc::string::String;
+    use spin::Mutex;
+
+    static HANDLER: Mutex<Option<CompletionHandler>> = Mutex::new(None);
+
+    pub fn register(handler: CompletionHandler) {
+        *HANDLER.lock() = Some(handler);
+    }
+
+    pub fn clear() {
+        *HANDLER.lock() = None;
+    }
+
+    pub fn complete(line: &str) -> Option<String> {
+        HANDLER
+            .lock()
+            .as_ref()
+            .copied()
+            .and_then(|handler| handler(line))
     }
 }
