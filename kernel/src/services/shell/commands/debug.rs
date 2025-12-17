@@ -1,4 +1,7 @@
-use crate::services::shell::registry::{CommandError, CommandHandler, CommandResult};
+use crate::services::shell::{
+    completion::{complete_mapped, complete_phrases, CompletionItem},
+    registry::{CommandError, CommandHandler, CommandResult},
+};
 use crate::{
     kernel_core::{memory::mem, scheduler},
     libs::{
@@ -11,8 +14,8 @@ use crate::{
     services::console::ConsoleClient,
     trace_info, trace_warn,
 };
-use alloc::format;
-use alloc::vec::Vec;
+use alloc::{format, string::String, vec::Vec};
+use core::cmp;
 
 /// Debug command handler for memory and trace debugging
 pub struct DebugCommand;
@@ -52,6 +55,35 @@ impl CommandHandler for DebugCommand {
                 Ok(())
             }
         }
+    }
+
+    fn complete(&self, line: &str) -> Option<String> {
+        const COMMAND_VARIANTS: &[&str] = &[
+            "debug",
+            "debug mem",
+            "debug mem test",
+            "debug page-table",
+            "debug memory-map",
+            "debug dump-memory",
+            "debug trace",
+            "debug trace stats",
+            "debug trace level",
+            "debug trace level error",
+            "debug trace level warn",
+            "debug trace level info",
+            "debug trace level debug",
+            "debug trace filter",
+            "debug trace clear",
+            "debug trace recent",
+        ];
+
+        const SHORTCUTS: &[CompletionItem<'_>] = &[
+            CompletionItem::new("debug tr", "debug trace"),
+            CompletionItem::new("debug trr", "debug trace recent"),
+            CompletionItem::new("debug trf", "debug trace filter"),
+        ];
+
+        complete_mapped(line, SHORTCUTS).or_else(|| complete_phrases(line, COMMAND_VARIANTS))
     }
 }
 

@@ -1,9 +1,18 @@
 use crate::{
-    services::console::ConsoleClient,
-    services::shell::registry::{CommandHandler, CommandResult},
+    services::{
+        console::ConsoleClient,
+        shell::{
+            completion::complete_phrases,
+            registry::{CommandHandler, CommandResult},
+        },
+    },
     tests, trace_info, trace_warn,
 };
-use alloc::format;
+use alloc::{
+    format,
+    string::{String, ToString},
+    vec::Vec,
+};
 
 /// Runtime integration tests entry point.
 pub struct UserTestCommand;
@@ -55,6 +64,18 @@ impl CommandHandler for UserTestCommand {
             trace_warn!("[UTEST] {} suite reported failures", suite.name);
         }
         Ok(())
+    }
+
+    fn complete(&self, line: &str) -> Option<String> {
+        let mut suites: Vec<String> = Vec::new();
+        suites.push("utest all".to_string());
+
+        tests::registry::for_each_suite(|suite| {
+            suites.push(format!("utest {}", suite.name));
+        });
+
+        let suite_refs: Vec<&str> = suites.iter().map(|s| s.as_str()).collect();
+        complete_phrases(line, &suite_refs)
     }
 }
 

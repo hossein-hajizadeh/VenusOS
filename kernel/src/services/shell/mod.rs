@@ -1,11 +1,11 @@
 use crate::services::console;
 use crate::{arch, kernel_core::scheduler, services::console::ConsoleClient, trace_info};
-use alloc::{string::String, vec::Vec};
-use core::cmp;
+use alloc::string::String;
 use core::str;
 use spin::{Mutex, Once};
 
 mod commands;
+mod completion;
 mod registry;
 
 use commands::init_commands;
@@ -116,68 +116,6 @@ pub fn start() {
 }
 
 fn complete_command_line(line: &str) -> Option<String> {
-    let leading_ws = line.bytes().take_while(|b| b.is_ascii_whitespace()).count();
-    let remainder = &line[leading_ws..];
-
-    if remainder.bytes().any(|b| b.is_ascii_whitespace()) {
-        return None;
-    }
-
-    let mut registry_guard = registry().lock();
-    let mut matches: Vec<&'static str> = registry_guard
-        .iter()
-        .map(|(name, _)| name)
-        .filter(|name| name.starts_with(remainder))
-        .collect();
-    drop(registry_guard);
-
-    if matches.is_empty() {
-        return None;
-    }
-
-    matches.sort_unstable();
-
-    if matches.len() == 1 {
-        let mut result = String::from(&line[..leading_ws]);
-        result.push_str(matches[0]);
-        result.push(' ');
-        return Some(result);
-    }
-
-    if remainder.is_empty() {
-        return None;
-    }
-
-    let common_len = longest_common_prefix_len(&matches);
-    if common_len > remainder.len() {
-        let mut result = String::from(&line[..leading_ws]);
-        result.push_str(&matches[0][..common_len]);
-        return Some(result);
-    }
-
-    None
-}
-
-fn longest_common_prefix_len(entries: &[&str]) -> usize {
-    if entries.is_empty() {
-        return 0;
-    }
-
-    let first = entries[0].as_bytes();
-    let mut prefix_len = first.len();
-
-    for name in entries.iter().skip(1) {
-        let bytes = name.as_bytes();
-        let limit = cmp::min(prefix_len, bytes.len());
-        let mut i = 0;
-        while i < limit && first[i] == bytes[i] {
-            i += 1;
-        }
-        prefix_len = i;
-        if prefix_len == 0 {
-            break;
-        }
-    }
-
-    prefix_len
+    let guard = registry().lock();
+    completion::complete_registry_line(&guard, line)
 }

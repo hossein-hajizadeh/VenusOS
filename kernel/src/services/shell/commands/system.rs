@@ -4,11 +4,12 @@ use crate::{
     services::console::ConsoleClient,
     services::shell::{
         commands::init_commands,
+        completion::complete_phrases,
         registry::{CommandHandler, CommandRegistry, CommandResult},
     },
     trace_info,
 };
-use alloc::format;
+use alloc::{format, string::String, vec::Vec};
 
 /// System command handler for basic system operations
 pub struct SystemCommand;
@@ -42,6 +43,17 @@ impl CommandHandler for SystemCommand {
                 Ok(())
             }
         }
+    }
+    fn complete(&self, line: &str) -> Option<String> {
+        const COMMAND_VARIANTS: &[&str] = &[
+            "system ",
+            "system help",
+            "system shutdown",
+            "system about",
+            "system clear",
+        ];
+
+        complete_phrases(line, COMMAND_VARIANTS)
     }
 }
 

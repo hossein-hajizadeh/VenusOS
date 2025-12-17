@@ -1,5 +1,5 @@
 use crate::services::console::ConsoleClient;
-use alloc::{boxed::Box, collections::BTreeMap, format, vec::Vec};
+use alloc::{boxed::Box, collections::BTreeMap, format, string::String, vec::Vec};
 
 pub type CommandResult = Result<(), CommandError>;
 
@@ -27,6 +27,9 @@ pub trait CommandHandler: Send + Sync {
     fn name(&self) -> &'static str;
     fn description(&self) -> &'static str;
     fn execute(&self, args: &[&str], console: &ConsoleClient) -> CommandResult;
+    fn complete(&self, _line: &str) -> Option<String> {
+        None
+    }
 }
 
 type HandlerPtr = &'static (dyn CommandHandler + Send + Sync);
@@ -67,7 +70,6 @@ impl CommandRegistry {
             }
         }
 
-        // Command not found
         console.write_line(&format!("Unknown command: {}", cmd_name));
         console.write_line("Type 'system help' for available commands.");
         true
