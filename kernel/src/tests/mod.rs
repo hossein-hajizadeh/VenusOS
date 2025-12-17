@@ -10,5 +10,6 @@ static REGISTER_ONCE: Once<()> = Once::new();
 pub fn ensure_registry_ready() {
     REGISTER_ONCE.call_once(|| {
         registry::register_suite(&suites::fs::SUITE);
+        registry::register_suite(&suites::arch::SUITE);
     });
 }
