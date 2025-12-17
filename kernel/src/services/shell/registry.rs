@@ -23,15 +23,17 @@ impl core::fmt::Display for CommandError {
 }
 
 /// Trait for command handlers
-pub trait CommandHandler {
+pub trait CommandHandler: Send + Sync {
     fn name(&self) -> &'static str;
     fn description(&self) -> &'static str;
     fn execute(&self, args: &[&str], console: &ConsoleClient) -> CommandResult;
 }
 
+type HandlerPtr = &'static (dyn CommandHandler + Send + Sync);
+
 /// Command registry for managing all available commands
 pub struct CommandRegistry {
-    handlers: BTreeMap<&'static str, &'static dyn CommandHandler>,
+    handlers: BTreeMap<&'static str, HandlerPtr>,
 }
 
 impl CommandRegistry {
@@ -42,7 +44,7 @@ impl CommandRegistry {
     }
 
     pub fn register<H: CommandHandler + 'static>(&mut self, handler: H) {
-        let handler_ref: &'static dyn CommandHandler = Box::leak(Box::new(handler));
+        let handler_ref: HandlerPtr = Box::leak(Box::new(handler));
         self.handlers.insert(handler_ref.name(), handler_ref);
     }
 
@@ -69,5 +71,11 @@ impl CommandRegistry {
         console.write_line(&format!("Unknown command: {}", cmd_name));
         console.write_line("Type 'system help' for available commands.");
         true
+    }
+
+    pub fn iter(&self) -> impl Iterator<Item = (&'static str, HandlerPtr)> + '_ {
+        self.handlers
+            .iter()
+            .map(|(&name, handler)| (name, *handler))
     }
 }

@@ -2,7 +2,10 @@ use crate::{
     arch,
     kernel_core::scheduler,
     services::console::ConsoleClient,
-    services::shell::registry::{CommandHandler, CommandResult},
+    services::shell::{
+        commands::init_commands,
+        registry::{CommandHandler, CommandRegistry, CommandResult},
+    },
     trace_info,
 };
 use alloc::format;
@@ -47,40 +50,18 @@ impl SystemCommand {
         console.write_line("VenusOS Shell Help");
         console.write_line("==================");
         console.write_line("");
-        console.write_line("Available command categories:");
+        console.write_line("Available commands:");
         console.write_line("");
-        console.write_line("1. System Commands:");
-        console.write_line("   system help       - Show this help");
-        console.write_line("   system about      - Show system information");
-        console.write_line("   system clear      - Clear console screen");
-        console.write_line("   system shutdown   - Shutdown the system");
+
+        let mut registry = CommandRegistry::new();
+        init_commands(&mut registry);
+
+        for (name, handler) in registry.iter() {
+            console.write_line(&format!("  {} - {}", name, handler.description()));
+        }
+
         console.write_line("");
-        console.write_line("2. Debug Commands:");
-        console.write_line("   debug mem test <start> <size>     - Test memory range");
-        console.write_line("   debug page-table <addr>           - Show page table entry");
-        console.write_line("   debug memory-map <pid>            - Show memory map");
-        console.write_line("   debug dump-memory <addr> <len>    - Dump memory contents");
-        console.write_line("   debug trace stats                 - Show trace statistics");
-        console.write_line("   debug trace level <level>         - Set trace level");
-        console.write_line("   debug trace filter <pattern>      - Set trace filter");
-        console.write_line("   debug trace clear                 - Clear trace filters");
-        console.write_line("   debug trace recent [count]        - Show recent traces");
-        console.write_line("");
-        console.write_line("3. File System Commands:");
-        console.write_line("   fs ls                              - List files");
-        console.write_line("   fs cat <name>                      - Display file content");
-        console.write_line("   fs write <name> <text>             - Write file");
-        console.write_line("   fs delete <name>                   - Delete file");
-        console.write_line("   fs format                          - Format file system");
-        console.write_line("");
-        console.write_line("4. Test Commands:");
-        console.write_line("   test hello                         - Create hello world process");
-        console.write_line("   test user-space                    - Test user space functionality");
-        console
-            .write_line("   test exit                          - Test process exit functionality");
-        console.write_line("");
-        console.write_line("Note: Commands are now organized hierarchically.");
-        console.write_line("Use 'help <category>' for detailed help on specific category.");
+        console.write_line("Note: Commands are organized; use 'help <category>' for more detail.");
         Ok(())
     }
 

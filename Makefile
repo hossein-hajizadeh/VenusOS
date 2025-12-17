@@ -55,6 +55,9 @@ iso: build $(KERNEL_ELF)
 	grub-mkrescue -o VenusOS.iso iso_root
 
 
+runm0: iso $(DISK_IMG)
+	DISPLAY=:0 qemu-system-x86_64 -cdrom VenusOS.iso -drive format=raw,file=$(DISK_IMG),if=ide -serial stdio -m 512M
+
 run: iso $(DISK_IMG)
 	qemu-system-x86_64 -cdrom VenusOS.iso -drive format=raw,file=$(DISK_IMG),if=ide -serial stdio -m 512M
 
