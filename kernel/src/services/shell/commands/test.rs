@@ -1,7 +1,7 @@
 use crate::{
     kernel_core::{self, scheduler},
     services::console::ConsoleClient,
-    services::shell::command::{CommandError, CommandHandler, CommandResult},
+    services::shell::registry::{CommandError, CommandHandler, CommandResult},
     trace_info,
 };
 use alloc::format;

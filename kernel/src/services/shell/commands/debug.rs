@@ -1,9 +1,12 @@
-use crate::services::shell::command::{CommandError, CommandHandler, CommandResult};
+use crate::services::shell::registry::{CommandError, CommandHandler, CommandResult};
 use crate::{
     kernel_core::{memory::mem, scheduler},
-    libs::trace::{
-        clear_filters, dump_filtered, get_buffer_stats, set_filter_level, set_filter_pattern,
-        set_level, Level,
+    libs::{
+        trace::{
+            clear_filters, dump_filtered, get_buffer_stats, set_filter_level, set_filter_pattern,
+            set_level, Level,
+        },
+        utils::parsing,
     },
     services::console::ConsoleClient,
     trace_info, trace_warn,
@@ -65,8 +68,10 @@ impl DebugCommand {
                     return Ok(());
                 }
 
-                let start_addr = parse_hex_or_decimal(args[2])?;
-                let size = parse_hex_or_decimal(args[3])?;
+                let start_addr =
+                    parsing::parse_number(args[2]).map_err(|_| CommandError::InvalidArgument)?;
+                let size =
+                    parsing::parse_number(args[3]).map_err(|_| CommandError::InvalidArgument)?;
                 test_memory_range(console, start_addr, size);
                 Ok(())
             }
@@ -145,7 +150,7 @@ impl DebugCommand {
             return Ok(());
         }
 
-        let addr = parse_hex_or_decimal(args[1])?;
+        let addr = parsing::parse_number(args[1]).map_err(|_| CommandError::InvalidArgument)?;
         show_page_table_entry(console, addr);
         Ok(())
     }
@@ -167,7 +172,7 @@ impl DebugCommand {
             return Ok(());
         }
 
-        let addr = parse_hex_or_decimal(args[1])?;
+        let addr = parsing::parse_number(args[1]).map_err(|_| CommandError::InvalidArgument)?;
         let length = args[2].parse::<u32>().unwrap_or(64);
         dump_memory_contents(console, addr, length);
         Ok(())
@@ -544,16 +549,6 @@ fn show_recent_traces(console: &ConsoleClient, count: usize) {
 
         console.write_line(&format!("{:8} | {:5} | {}", timestamp, level_str, message));
     });
-}
-
-/// Helper function to parse hex or decimal number
-fn parse_hex_or_decimal(s: &str) -> Result<u64, CommandError> {
-    let s = s.trim();
-    if s.starts_with("0x") || s.starts_with("0X") {
-        u64::from_str_radix(&s[2..], 16).map_err(|_| CommandError::InvalidArgument)
-    } else {
-        s.parse::<u64>().map_err(|_| CommandError::InvalidArgument)
-    }
 }
 
 /// Helper function to parse decimal number with default

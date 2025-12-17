@@ -4,7 +4,6 @@ use core::str;
 pub fn status_thread() {
     const ROW: usize = 0;
     const LABEL: &str = "ticks: ";
-    const STATUS_WIDTH: usize = 20;
     const STATUS_COL_START: usize = 60; // Start from column 60 instead of 80
     const STATUS_CLEAR: &str = "                    ";
 

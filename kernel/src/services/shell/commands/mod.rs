@@ -8,7 +8,7 @@ pub use fs::FsCommand;
 pub use system::SystemCommand;
 pub use test::TestCommand;
 
-use crate::services::shell::command::CommandRegistry;
+use crate::services::shell::registry::CommandRegistry;
 
 /// Initialize and register all shell commands
 pub fn init_commands(registry: &mut CommandRegistry) {

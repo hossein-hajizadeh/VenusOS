@@ -1,7 +1,7 @@
 use crate::{
     fs,
     services::console::ConsoleClient,
-    services::shell::command::{CommandError, CommandHandler, CommandResult},
+    services::shell::registry::{CommandError, CommandHandler, CommandResult},
     trace_warn,
 };
 use alloc::string::String;

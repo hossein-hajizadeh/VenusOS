@@ -2,7 +2,7 @@ use crate::{
     arch,
     kernel_core::scheduler,
     services::console::ConsoleClient,
-    services::shell::command::{CommandHandler, CommandResult},
+    services::shell::registry::{CommandHandler, CommandResult},
     trace_info,
 };
 use alloc::format;
