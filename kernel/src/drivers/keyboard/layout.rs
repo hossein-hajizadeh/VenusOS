@@ -5,6 +5,8 @@ pub fn map(code: KeyCode) -> Option<char> {
         KeyCode::CtrlC => Some('\x03'),
         KeyCode::PageUp => Some('\x12'),
         KeyCode::PageDown => Some('\x13'),
+        KeyCode::ArrowUp => Some('\x11'),
+        KeyCode::ArrowDown => Some('\x14'),
         KeyCode::Char(c) => scancode_to_char(c, shift()),
     }
 }

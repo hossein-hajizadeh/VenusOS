@@ -7,6 +7,8 @@ pub enum KeyCode {
     PageUp,
     PageDown,
     CtrlC,
+    ArrowUp,
+    ArrowDown,
 }
 
 pub fn reset() {
@@ -26,6 +28,7 @@ pub fn decode(scancode: u8) -> Option<KeyCode> {
 
         let break_code = scancode & 0x80 != 0;
         let code = scancode & 0x7F;
+        let extended = EXTENDED;
 
         if break_code {
             match code {
@@ -37,19 +40,25 @@ pub fn decode(scancode: u8) -> Option<KeyCode> {
             return None;
         }
 
-        match code {
-            0x2A | 0x36 => {
-                SHIFT = true;
-                None
-            }
-            0x1D => {
-                CTRL = true;
-                None
-            }
-            0x2E if CTRL => Some(KeyCode::CtrlC),
-            0x49 => Some(KeyCode::PageUp),
-            0x51 => Some(KeyCode::PageDown),
-            _ => Some(KeyCode::Char(code)),
+        EXTENDED = false;
+
+        match (extended, code) {
+            (true, 0x48) => Some(KeyCode::ArrowUp),
+            (true, 0x50) => Some(KeyCode::ArrowDown),
+            _ => match code {
+                0x2A | 0x36 => {
+                    SHIFT = true;
+                    None
+                }
+                0x1D => {
+                    CTRL = true;
+                    None
+                }
+                0x2E if CTRL => Some(KeyCode::CtrlC),
+                0x49 => Some(KeyCode::PageUp),
+                0x51 => Some(KeyCode::PageDown),
+                _ => Some(KeyCode::Char(code)),
+            },
         }
     }
 }

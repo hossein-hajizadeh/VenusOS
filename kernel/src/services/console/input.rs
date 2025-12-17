@@ -4,6 +4,8 @@ use core::sync::atomic::{AtomicBool, Ordering};
 use crate::services::console::state;
 
 const INPUT_QUEUE_SIZE: usize = 256;
+const HISTORY_UP: u8 = 0x11;
+const HISTORY_DOWN: u8 = 0x14;
 
 static INPUT_LOCK: AtomicBool = AtomicBool::new(false);
 static mut INPUT_BUFFER: [u8; INPUT_QUEUE_SIZE] = [0; INPUT_QUEUE_SIZE];
@@ -28,6 +30,10 @@ pub fn push_input_char(byte: u8) {
     input_enqueue(byte);
 }
 
+pub fn push_history(command: &str) {
+    history::push(command);
+}
+
 pub fn read_line(prompt: &str, buffer: &mut [u8]) -> usize {
     state::write(prompt);
     read_into(buffer)
@@ -37,6 +43,7 @@ pub fn read_line(prompt: &str, buffer: &mut [u8]) -> usize {
 
 fn read_into(buffer: &mut [u8]) -> usize {
     let mut len = 0usize;
+    let mut history_cursor: Option<usize> = None;
 
     loop {
         let byte = read_char_blocking();
@@ -53,13 +60,52 @@ fn read_into(buffer: &mut [u8]) -> usize {
             b'\x08' | 0x7F => {
                 if len > 0 {
                     len -= 1;
+                    history_cursor = None;
                     state::write_byte(b'\x08');
+                }
+            }
+            HISTORY_UP => {
+                let history_len = history::len();
+                if history_len == 0 {
+                    continue;
+                }
+
+                let next_index = match history_cursor {
+                    Some(idx) if idx > 0 => idx - 1,
+                    Some(idx) => idx,
+                    None => history_len - 1,
+                };
+
+                if let Some(entry) = history::entry(next_index) {
+                    history_cursor = Some(next_index);
+                    replace_current_line(buffer, &mut len, &entry);
+                }
+            }
+            HISTORY_DOWN => {
+                let history_len = history::len();
+                if history_len == 0 {
+                    continue;
+                }
+
+                let next_cursor = match history_cursor {
+                    Some(idx) if idx + 1 < history_len => Some(idx + 1),
+                    _ => None,
+                };
+
+                history_cursor = next_cursor;
+                if let Some(idx) = history_cursor {
+                    if let Some(entry) = history::entry(idx) {
+                        replace_current_line(buffer, &mut len, &entry);
+                    }
+                } else {
+                    replace_current_line(buffer, &mut len, "");
                 }
             }
             byte if byte.is_ascii() && !byte.is_ascii_control() => {
                 if len < buffer.len() {
                     buffer[len] = byte;
                     len += 1;
+                    history_cursor = None;
                     state::write_byte(byte);
                 }
             }
@@ -68,6 +114,19 @@ fn read_into(buffer: &mut [u8]) -> usize {
     }
 
     len
+}
+
+fn replace_current_line(buffer: &mut [u8], len: &mut usize, entry: &str) {
+    while *len > 0 {
+        *len -= 1;
+        state::write_byte(b'\x08');
+    }
+
+    for &byte in entry.as_bytes().iter().take(buffer.len()) {
+        buffer[*len] = byte;
+        *len += 1;
+        state::write_byte(byte);
+    }
 }
 
 fn read_char_blocking() -> u8 {
@@ -116,4 +175,74 @@ where
     }
 
     INPUT_LOCK.store(false, Ordering::Release);
+}
+
+mod history {
+    use alloc::{
+        collections::VecDeque,
+        string::{String, ToString},
+    };
+    use spin::{Mutex, Once};
+
+    const MAX_ENTRIES: usize = 64;
+
+    struct History {
+        entries: VecDeque<String>,
+    }
+
+    impl History {
+        fn new() -> Self {
+            Self {
+                entries: VecDeque::new(),
+            }
+        }
+
+        fn push(&mut self, command: &str) {
+            let trimmed = command.trim();
+            if trimmed.is_empty() {
+                return;
+            }
+
+            if self
+                .entries
+                .back()
+                .map(|last| last == trimmed)
+                .unwrap_or(false)
+            {
+                return;
+            }
+
+            if self.entries.len() == MAX_ENTRIES {
+                self.entries.pop_front();
+            }
+
+            self.entries.push_back(trimmed.to_string());
+        }
+
+        fn len(&self) -> usize {
+            self.entries.len()
+        }
+
+        fn entry(&self, index: usize) -> Option<String> {
+            self.entries.get(index).cloned()
+        }
+    }
+
+    static STORAGE: Once<Mutex<History>> = Once::new();
+
+    fn storage() -> &'static Mutex<History> {
+        STORAGE.call_once(|| Mutex::new(History::new()))
+    }
+
+    pub fn push(command: &str) {
+        storage().lock().push(command);
+    }
+
+    pub fn len() -> usize {
+        storage().lock().len()
+    }
+
+    pub fn entry(index: usize) -> Option<String> {
+        storage().lock().entry(index)
+    }
 }
