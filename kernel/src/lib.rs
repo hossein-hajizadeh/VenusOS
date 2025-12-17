@@ -23,6 +23,7 @@ mod kernel_core;
 mod libs;
 mod panic;
 mod services;
+mod tests;
 
 use kernel_core::memory::bump::BumpAllocator;
 
