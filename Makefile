@@ -27,6 +27,9 @@ all: iso
 build:
 	CARGO_TARGET_DIR=$(BUILD_DIR) cargo +nightly build --release -Z build-std=core,alloc,compiler_builtins --target $(TARGET_TRIPLE)
 
+errors:
+	CARGO_TARGET_DIR=$(BUILD_DIR) RUSTFLAGS="-A warnings" cargo +nightly build --release -Z build-std=core,alloc,compiler_builtins --target $(TARGET_TRIPLE)
+
 
 $(BUILD_DIR)/boot/%.o: kernel/src/boot/%.S
 	mkdir -p $(dir $@)

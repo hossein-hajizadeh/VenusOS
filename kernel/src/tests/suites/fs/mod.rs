@@ -10,9 +10,9 @@ use crate::{
 };
 use alloc::{vec, vec::Vec};
 
-const BASIC_FILE: &str = "__utest_fs_basic";
-const MULTI_FILE: &str = "__utest_fs_multi";
-const OVERWRITE_FILE: &str = "__utest_fs_overwrite";
+const BASIC_FILE: &str = "_utest_basic";
+const MULTI_FILE: &str = "_utest_multi";
+const OVERWRITE_FILE: &str = "_utest_overwrite";
 
 const FS_CASES: &[TestCase] = &[
     TestCase {
