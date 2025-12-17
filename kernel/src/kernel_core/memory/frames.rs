@@ -9,6 +9,12 @@ use crate::{bootinfo::BootSummary, trace_warn};
 
 use super::{align_down, align_up, FRAME_RANGE_CAP};
 
+#[derive(Clone, Copy, Debug)]
+pub struct FrameRangeInfo {
+    pub start: u64,
+    pub end: u64,
+}
+
 pub fn bootstrap(summary: &BootSummary, reserved_until: u64) {
     let mut frame_alloc = FRAME_ALLOCATOR.lock();
     frame_alloc.bootstrap_from(summary, reserved_until);
@@ -116,3 +122,16 @@ struct FrameRange {
 
 pub(super) static FRAME_ALLOCATOR: Mutex<SimpleFrameAllocator> =
     Mutex::new(SimpleFrameAllocator::empty());
+
+pub fn inspect_ranges<F>(mut visit: F)
+where
+    F: FnMut(FrameRangeInfo),
+{
+    let guard = FRAME_ALLOCATOR.lock();
+    for range in guard.ranges[..guard.range_count].iter() {
+        visit(FrameRangeInfo {
+            start: range.start,
+            end: range.end,
+        });
+    }
+}
