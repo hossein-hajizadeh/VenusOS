@@ -1,6 +1,6 @@
 use crate::{
     arch, bootinfo, drivers, fs,
-    kernel_core::{memory::init as memory_init, scheduler},
+    kernel_core::{memory, scheduler},
     services,
     services::console::ConsoleClient,
     trace_info,
@@ -75,7 +75,7 @@ pub fn boot_kernel(multiboot_magic: u32, multiboot_info_addr: u64) -> ! {
 
     trace_info!("[BOOT] Console initialized, starting system initialization");
     arch::x86_64::init();
-    memory_init::init(&boot_summary);
+    memory::init(&boot_summary);
 
     start_runtime();
 }
