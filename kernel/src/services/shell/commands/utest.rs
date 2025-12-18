@@ -69,6 +69,7 @@ impl CommandHandler for UserTestCommand {
     fn complete(&self, line: &str) -> Option<String> {
         let mut suites: Vec<String> = Vec::new();
         suites.push("utest all".to_string());
+        tests::ensure_registry_ready();
 
         tests::registry::for_each_suite(|suite| {
             suites.push(format!("utest {}", suite.name));

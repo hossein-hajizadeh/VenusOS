@@ -3,7 +3,7 @@ use crate::{
     fs,
     services::console::ConsoleClient,
     tests::{
-        registry::UTestSuite,
+        registry::TestSuite,
         runtime::{self, TestCase},
     },
     trace_warn,
@@ -32,7 +32,7 @@ const FS_CASES: &[TestCase] = &[
     },
 ];
 
-pub static SUITE: UTestSuite = UTestSuite {
+pub static SUITE: TestSuite = TestSuite {
     name: "fs",
     description: "Filesystem validations",
     list: list_cases,

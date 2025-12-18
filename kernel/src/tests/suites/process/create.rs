@@ -17,7 +17,7 @@ use crate::{
     },
     services::console::ConsoleClient,
     tests::{
-        registry::UTestSuite,
+        registry::TestSuite,
         runtime::{self, TestCase},
     },
     trace_info, trace_warn,
@@ -36,7 +36,7 @@ const PROCESS_CASES: &[TestCase] = &[
     },
 ];
 
-pub static SUITE: UTestSuite = UTestSuite {
+pub static SUITE: TestSuite = TestSuite {
     name: "process_create",
     description: "Process creation validations",
     list: list_cases,

@@ -2,7 +2,7 @@ use crate::{
     kernel_core::memory::mem::{map_page, translate, unmap_page, VmError},
     services::console::ConsoleClient,
     tests::{
-        registry::UTestSuite,
+        registry::TestSuite,
         runtime::{self, TestCase},
     },
     trace_warn,
@@ -27,7 +27,7 @@ const PAGING_CASES: &[TestCase] = &[
     },
 ];
 
-pub static SUITE: UTestSuite = UTestSuite {
+pub static SUITE: TestSuite = TestSuite {
     name: "mem_paging",
     description: "Paging helpers work on live mappings",
     list: list_cases,

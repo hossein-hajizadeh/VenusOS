@@ -8,7 +8,7 @@ use crate::{
     },
     services::console::ConsoleClient,
     tests::{
-        registry::UTestSuite,
+        registry::TestSuite,
         runtime::{self, TestCase},
     },
     trace_info, trace_warn,
@@ -39,7 +39,7 @@ const ADDRESS_SPACE_CASES: &[TestCase] = &[
     },
 ];
 
-pub static SUITE: UTestSuite = UTestSuite {
+pub static SUITE: TestSuite = TestSuite {
     name: "process_address_space",
     description: "Address space creation and mapping",
     list: list_cases,

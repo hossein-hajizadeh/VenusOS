@@ -2,7 +2,7 @@ use crate::{
     kernel_core::memory,
     services::console::ConsoleClient,
     tests::{
-        registry::UTestSuite,
+        registry::TestSuite,
         runtime::{self, TestCase},
     },
     trace_warn,
@@ -28,7 +28,7 @@ const FRAME_CASES: &[TestCase] = &[
     },
 ];
 
-pub static SUITE: UTestSuite = UTestSuite {
+pub static SUITE: TestSuite = TestSuite {
     name: "mem_frame",
     description: "Frame allocator health checks",
     list: list_cases,

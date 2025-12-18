@@ -6,7 +6,7 @@ use crate::{
     },
     services::console::ConsoleClient,
     tests::{
-        registry::UTestSuite,
+        registry::TestSuite,
         runtime::{self, TestCase},
     },
     trace_warn,
@@ -27,7 +27,7 @@ const ARCH_CASES: &[TestCase] = &[
     },
 ];
 
-pub static SUITE: UTestSuite = UTestSuite {
+pub static SUITE: TestSuite = TestSuite {
     name: "arch",
     description: "Architecture descriptor tables",
     list: list_cases,

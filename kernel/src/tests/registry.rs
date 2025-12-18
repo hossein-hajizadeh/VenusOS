@@ -3,7 +3,7 @@ use alloc::collections::BTreeMap;
 use spin::{Mutex, Once};
 
 /// Descriptor for a runtime test suite (e.g., filesystem).
-pub struct UTestSuite {
+pub struct TestSuite {
     pub name: &'static str,
     pub description: &'static str,
     pub list: fn(&ConsoleClient),
@@ -11,7 +11,7 @@ pub struct UTestSuite {
 }
 
 struct SuiteRegistry {
-    suites: BTreeMap<&'static str, &'static UTestSuite>,
+    suites: BTreeMap<&'static str, &'static TestSuite>,
 }
 
 impl SuiteRegistry {
@@ -21,11 +21,11 @@ impl SuiteRegistry {
         }
     }
 
-    fn register(&mut self, suite: &'static UTestSuite) {
+    fn register(&mut self, suite: &'static TestSuite) {
         self.suites.insert(suite.name, suite);
     }
 
-    fn get(&self, name: &str) -> Option<&'static UTestSuite> {
+    fn get(&self, name: &str) -> Option<&'static TestSuite> {
         self.suites.get(name).copied()
     }
 }
@@ -37,14 +37,14 @@ fn registry() -> &'static Mutex<SuiteRegistry> {
 }
 
 /// Register a suite so it becomes available to the shell command.
-pub fn register_suite(suite: &'static UTestSuite) {
+pub fn register_suite(suite: &'static TestSuite) {
     registry().lock().register(suite);
 }
 
 /// Visit each registered suite.
 pub fn for_each_suite<F>(mut visit: F)
 where
-    F: FnMut(&'static UTestSuite),
+    F: FnMut(&'static TestSuite),
 {
     let guard = registry().lock();
     for suite in guard.suites.values() {
@@ -53,6 +53,6 @@ where
 }
 
 /// Retrieve a suite by name.
-pub fn get_suite(name: &str) -> Option<&'static UTestSuite> {
+pub fn get_suite(name: &str) -> Option<&'static TestSuite> {
     registry().lock().get(name)
 }
