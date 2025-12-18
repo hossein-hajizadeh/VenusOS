@@ -1,6 +1,6 @@
 #![allow(dead_code, static_mut_refs)]
 
-use x86_64::{instructions::hlt, structures::idt::InterruptStackFrame};
+use x86_64::{instructions::hlt, registers::control::Cr3, structures::idt::InterruptStackFrame};
 
 use crate::{
     arch::x86_64::{
@@ -17,12 +17,6 @@ pub fn halt_loop() -> ! {
     loop {
         hlt();
     }
-}
-
-/// CPU exception handler for exceptions without error code
-pub extern "x86-interrupt" fn no_err(stack: InterruptStackFrame) {
-    trace_error!("[IDT] CPU exception: {:?}", stack);
-    halt_loop();
 }
 
 /// CPU exception handler for exceptions with error code
@@ -72,4 +66,50 @@ pub extern "x86-interrupt" fn apic_error(_stack: InterruptStackFrame) {
         APIC_ERROR_VECTOR
     );
     local_apic::eoi();
+}
+
+pub(super) fn privilege_label(cs: u16) -> &'static str {
+    if cs & 0x3 == 0x3 {
+        "user"
+    } else {
+        "kernel"
+    }
+}
+
+pub(super) fn describe_exception_origin(stack: &InterruptStackFrame) {
+    let rip = stack.instruction_pointer.as_u64();
+    if rip < 0x1000 {
+        trace_error!("[IDT] Likely NULL or very low instruction pointer");
+    } else if rip >= 0xFFFF_8000_0000_0000 {
+        trace_error!("[IDT] Fault originated in kernel space");
+    } else {
+        trace_error!("[IDT] Fault originated in user space");
+    }
+}
+
+pub(super) fn log_interrupt_context(stack: &InterruptStackFrame) {
+    let rip = stack.instruction_pointer.as_u64();
+    let rsp = stack.stack_pointer.as_u64();
+    let (cr3_frame, _) = Cr3::read();
+    trace_error!(
+        "[IDT] Context: rip={:#x}, cs={:#x}, rflags={:#x}, rsp={:#x}, ss={:#x}",
+        rip,
+        stack.code_segment,
+        stack.cpu_flags,
+        rsp,
+        stack.stack_segment
+    );
+    trace_error!(
+        "[IDT] Current address space (CR3): {:#x}",
+        cr3_frame.start_address().as_u64()
+    );
+    trace_error!(
+        "[IDT] {} mode stack pointer region: {} space",
+        privilege_label(stack.code_segment as u16),
+        if rsp >= 0xFFFF_8000_0000_0000 {
+            "kernel"
+        } else {
+            "user"
+        }
+    );
 }

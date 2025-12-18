@@ -7,6 +7,7 @@ use crate::arch::x86_64::{
 };
 
 mod handlers;
+mod handlers_no_error;
 mod handlers_page_fault;
 mod syscall;
 
@@ -14,7 +15,7 @@ mod syscall;
 static mut IDT: InterruptDescriptorTable = InterruptDescriptorTable::new();
 
 pub use handlers::{
-    apic_error, apic_timer, df, halt_loop, has_err, keyboard_irq, no_err, serial_irq, spurious,
+    apic_error, apic_timer, df, halt_loop, has_err, keyboard_irq, serial_irq, spurious,
 };
 
 pub use handlers_page_fault::pf;
@@ -28,14 +29,19 @@ pub use x86_64::structures::idt::InterruptStackFrame;
 pub fn init() {
     unsafe {
         // Set up CPU exception handlers
-        IDT.divide_error.set_handler_fn(handlers::no_err);
-        IDT.debug.set_handler_fn(handlers::no_err);
-        IDT.non_maskable_interrupt.set_handler_fn(handlers::no_err);
-        IDT.breakpoint.set_handler_fn(handlers::no_err);
-        IDT.overflow.set_handler_fn(handlers::no_err);
-        IDT.bound_range_exceeded.set_handler_fn(handlers::no_err);
-        IDT.invalid_opcode.set_handler_fn(handlers::no_err);
-        IDT.device_not_available.set_handler_fn(handlers::no_err);
+        IDT.divide_error
+            .set_handler_fn(handlers_no_error::divide_error);
+        IDT.debug.set_handler_fn(handlers_no_error::debug);
+        IDT.non_maskable_interrupt
+            .set_handler_fn(handlers_no_error::non_maskable_interrupt);
+        IDT.breakpoint.set_handler_fn(handlers_no_error::breakpoint);
+        IDT.overflow.set_handler_fn(handlers_no_error::overflow);
+        IDT.bound_range_exceeded
+            .set_handler_fn(handlers_no_error::bound_range_exceeded);
+        IDT.invalid_opcode
+            .set_handler_fn(handlers_no_error::invalid_opcode);
+        IDT.device_not_available
+            .set_handler_fn(handlers_no_error::device_not_available);
 
         // Double fault with custom stack index
         IDT.double_fault
@@ -53,10 +59,13 @@ pub fn init() {
         IDT.page_fault.set_handler_fn(handlers_page_fault::pf);
 
         // Floating point exceptions
-        IDT.x87_floating_point.set_handler_fn(handlers::no_err);
+        IDT.x87_floating_point
+            .set_handler_fn(handlers_no_error::x87_floating_point);
         IDT.alignment_check.set_handler_fn(handlers::has_err);
-        IDT.simd_floating_point.set_handler_fn(handlers::no_err);
-        IDT.virtualization.set_handler_fn(handlers::no_err);
+        IDT.simd_floating_point
+            .set_handler_fn(handlers_no_error::simd_floating_point);
+        IDT.virtualization
+            .set_handler_fn(handlers_no_error::virtualization);
 
         // Hardware interrupt handlers
         IDT[InterruptIndex::ApicTimer.as_usize()].set_handler_fn(handlers::apic_timer);
