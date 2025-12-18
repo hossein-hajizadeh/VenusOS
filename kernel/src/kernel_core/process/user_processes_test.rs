@@ -1,20 +1,13 @@
 use crate::kernel_core::process;
 use crate::trace_info;
 
-/// A simple user process that prints "Hello World"
 pub fn hello_world_process() {
     trace_info!("[USER_PROCESS] Hello World process started!");
 
-    // Simple text output (we can't use syscalls easily from user space yet)
-    // So we'll just trace for now
-    trace_info!("[USER_PROCESS] Hello from user process!");
-
-    // Get process ID
     let pid = crate::kernel_core::process::get_current_pid().unwrap_or(0);
     trace_info!("[USER_PROCESS] My PID is: {}", pid);
 
     trace_info!("[USER_PROCESS] Hello World process finishing");
-
     // Exit the process with code 0
     crate::kernel_core::process::process_exit(0);
 }
@@ -49,17 +42,6 @@ pub fn test_user_space() {
                             crate::trace_info!(
                                 "[USER_TEST] User process created with PID: {}",
                                 handle.id().raw()
-                            );
-
-                            // Test 4: Verify user space structures are ready
-                            crate::trace_info!(
-                                "[USER_TEST] User space structures verified successfully!"
-                            );
-                            crate::trace_info!(
-                                "[USER_TEST] User space test completed successfully!"
-                            );
-                            crate::trace_info!(
-                                "[USER_TEST] Note: Skipping actual user mode transition to prevent restart"
                             );
                         }
                         Err(err) => {
