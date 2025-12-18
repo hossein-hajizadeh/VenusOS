@@ -1,10 +1,6 @@
 use crate::{
     kernel_core::memory,
-    services::console::ConsoleClient,
-    tests::{
-        registry::TestSuite,
-        runtime::{self, TestCase},
-    },
+    runtime_testing::{TestCase, TestSuite},
     trace_warn,
 };
 use x86_64::structures::paging::PageSize;
@@ -31,17 +27,10 @@ const FRAME_CASES: &[TestCase] = &[
 pub static SUITE: TestSuite = TestSuite {
     name: "mem_frame",
     description: "Frame allocator health checks",
-    list: list_cases,
-    run,
+    category_label: "Frame Allocator",
+    category_tag: "MEM-FRAME",
+    cases: FRAME_CASES,
 };
-
-pub fn list_cases(console: &ConsoleClient) {
-    runtime::list_cases("Frame Allocator", "mem_frame", FRAME_CASES, console);
-}
-
-pub fn run(selection: Option<&str>) -> bool {
-    runtime::run_suite("MEM-FRAME", "mem_frame", selection, FRAME_CASES)
-}
 
 fn case_range_alignment() -> bool {
     let mut found = false;

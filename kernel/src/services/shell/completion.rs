@@ -125,6 +125,9 @@ pub fn complete_registry_line(registry: &CommandRegistry, line: &str) -> Option<
         } else {
             let mut result = String::from(prefix);
             result.push_str(matched);
+            if !result.ends_with(' ') {
+                result.push(' ');
+            }
             return Some(result);
         }
     }
@@ -133,6 +136,9 @@ pub fn complete_registry_line(registry: &CommandRegistry, line: &str) -> Option<
     if lcp > command_fragment.len() {
         let mut result = String::from(prefix);
         result.push_str(&matches[0][..lcp]);
+        if !result.ends_with(' ') {
+            result.push(' ');
+        }
         return Some(result);
     }
 

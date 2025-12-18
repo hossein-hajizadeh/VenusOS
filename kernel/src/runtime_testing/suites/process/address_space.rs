@@ -6,11 +6,7 @@ use crate::{
             AddressSpace, DEFAULT_USER_STACK_SIZE, DEFAULT_USER_STACK_TOP,
         },
     },
-    services::console::ConsoleClient,
-    tests::{
-        registry::TestSuite,
-        runtime::{self, TestCase},
-    },
+    runtime_testing::{TestCase, TestSuite},
     trace_info, trace_warn,
 };
 use x86_64::structures::paging::PageSize;
@@ -42,27 +38,10 @@ const ADDRESS_SPACE_CASES: &[TestCase] = &[
 pub static SUITE: TestSuite = TestSuite {
     name: "process_address_space",
     description: "Address space creation and mapping",
-    list: list_cases,
-    run,
+    category_label: "Process/AddressSpace",
+    category_tag: "PROC-AS",
+    cases: ADDRESS_SPACE_CASES,
 };
-
-pub fn list_cases(console: &ConsoleClient) {
-    runtime::list_cases(
-        "Process/AddressSpace",
-        "process_address_space",
-        ADDRESS_SPACE_CASES,
-        console,
-    );
-}
-
-pub fn run(selection: Option<&str>) -> bool {
-    runtime::run_suite(
-        "PROC-AS",
-        "process_address_space",
-        selection,
-        ADDRESS_SPACE_CASES,
-    )
-}
 
 fn case_inherit_kernel_half() -> bool {
     let (kernel_frame, _) = Cr3::read();

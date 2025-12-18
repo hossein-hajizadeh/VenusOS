@@ -1,4 +1,5 @@
 use crate::{
+    runtime_testing,
     services::{
         console::ConsoleClient,
         shell::{
@@ -6,7 +7,7 @@ use crate::{
             registry::{CommandHandler, CommandResult},
         },
     },
-    tests, trace_info, trace_warn,
+    trace_info, trace_warn,
 };
 use alloc::{
     format,
@@ -15,9 +16,9 @@ use alloc::{
 };
 
 /// Runtime integration tests entry point.
-pub struct UserTestCommand;
+pub struct RuntimeTestingCommand;
 
-impl CommandHandler for UserTestCommand {
+impl CommandHandler for RuntimeTestingCommand {
     fn name(&self) -> &'static str {
         "utest"
     }
@@ -27,7 +28,7 @@ impl CommandHandler for UserTestCommand {
     }
 
     fn execute(&self, args: &[&str], console: &ConsoleClient) -> CommandResult {
-        tests::ensure_registry_ready();
+        runtime_testing::ensure_registry_ready();
 
         if args.is_empty() || matches!(args[0], "help" | "list") {
             self.print_help(console);
@@ -40,7 +41,7 @@ impl CommandHandler for UserTestCommand {
         }
 
         let suite_name = args[0];
-        let suite = match tests::registry::get_suite(suite_name) {
+        let suite = match runtime_testing::registry::get_suite(suite_name) {
             Some(entry) => entry,
             None => {
                 console.write_line(&format!(
@@ -52,12 +53,12 @@ impl CommandHandler for UserTestCommand {
         };
 
         if matches!(args.get(1).copied(), Some("list") | Some("help")) {
-            (suite.list)(console);
+            suite.list_cases(console);
             return Ok(());
         }
 
-        let selection = args.get(1).copied();
-        let success = (suite.run)(selection);
+        let selection_case_name = args.get(1).copied();
+        let success = suite.run_cases(selection_case_name);
         if success {
             trace_info!("[UTEST] {} suite completed successfully", suite.name);
         } else {
@@ -69,22 +70,31 @@ impl CommandHandler for UserTestCommand {
     fn complete(&self, line: &str) -> Option<String> {
         let mut suites: Vec<String> = Vec::new();
         suites.push("utest all".to_string());
-        tests::ensure_registry_ready();
+        runtime_testing::ensure_registry_ready();
 
-        tests::registry::for_each_suite(|suite| {
+        runtime_testing::registry::for_each_suite(|suite| {
             suites.push(format!("utest {}", suite.name));
+            suites.push(format!("utest {} list", suite.name));
+            for case in suite.cases {
+                suites.push(format!("utest {} {}", suite.name, case.name));
+            }
         });
 
         let suite_refs: Vec<&str> = suites.iter().map(|s| s.as_str()).collect();
-        complete_phrases(line, &suite_refs)
+        complete_phrases(line, &suite_refs).map(|mut completion| {
+            if !completion.ends_with(' ') {
+                completion.push(' ');
+            }
+            completion
+        })
     }
 }
 
-impl UserTestCommand {
+impl RuntimeTestingCommand {
     fn print_help(&self, console: &ConsoleClient) {
         console.write_line("Available runtime tests:");
         console.write_line("  utest all        - run every registered suite");
-        tests::registry::for_each_suite(|suite| {
+        runtime_testing::registry::for_each_suite(|suite| {
             console.write_line(&format!(
                 "  utest {:<10} - {}",
                 suite.name, suite.description
@@ -95,8 +105,8 @@ impl UserTestCommand {
 
     fn run_all_suites(&self) {
         let mut all_passed = true;
-        tests::registry::for_each_suite(|suite| {
-            let success = (suite.run)(None);
+        runtime_testing::registry::for_each_suite(|suite| {
+            let success = suite.run_cases(None);
             if success {
                 trace_info!("[UTEST] {} suite completed successfully", suite.name);
             } else {

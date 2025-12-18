@@ -1,14 +1,6 @@
-use crate::services::console::ConsoleClient;
+use crate::runtime_testing::TestSuite;
 use alloc::collections::BTreeMap;
 use spin::{Mutex, Once};
-
-/// Descriptor for a runtime test suite (e.g., filesystem).
-pub struct TestSuite {
-    pub name: &'static str,
-    pub description: &'static str,
-    pub list: fn(&ConsoleClient),
-    pub run: fn(Option<&str>) -> bool,
-}
 
 struct SuiteRegistry {
     suites: BTreeMap<&'static str, &'static TestSuite>,

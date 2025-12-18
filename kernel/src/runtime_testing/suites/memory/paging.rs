@@ -1,10 +1,6 @@
 use crate::{
     kernel_core::memory::mem::{map_page, translate, unmap_page, VmError},
-    services::console::ConsoleClient,
-    tests::{
-        registry::TestSuite,
-        runtime::{self, TestCase},
-    },
+    runtime_testing::{TestCase, TestSuite},
     trace_warn,
 };
 use x86_64::structures::paging::PageTableFlags;
@@ -30,17 +26,10 @@ const PAGING_CASES: &[TestCase] = &[
 pub static SUITE: TestSuite = TestSuite {
     name: "mem_paging",
     description: "Paging helpers work on live mappings",
-    list: list_cases,
-    run,
+    category_label: "Paging",
+    category_tag: "MEM-PAGING",
+    cases: PAGING_CASES,
 };
-
-pub fn list_cases(console: &ConsoleClient) {
-    runtime::list_cases("Paging", "mem_paging", PAGING_CASES, console);
-}
-
-pub fn run(selection: Option<&str>) -> bool {
-    runtime::run_suite("MEM-PAGING", "mem_paging", selection, PAGING_CASES)
-}
 
 fn case_map_translate() -> bool {
     const TEST_ADDR: u64 = 0x0000_0002_0010_0000;

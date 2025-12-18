@@ -1,24 +1,8 @@
-use crate::{services::console::ConsoleClient, trace_info, trace_warn};
+use crate::{runtime_testing::TestCase, services::console::ConsoleClient, trace_info, trace_warn};
 use alloc::format;
 
-/// Reusable description of a runtime test case.
-pub struct TestCase {
-    pub name: &'static str,
-    pub description: &'static str,
-    pub run: fn() -> bool,
-}
-
 /// List available cases for a category to the console (for interactive discovery).
-pub fn list_cases(
-    category_label: &str,
-    command_name: &str,
-    cases: &[TestCase],
-    console: &ConsoleClient,
-) {
-    console.write_line(&format!(
-        "{} tests (use 'utest {} <case>' to run one):",
-        category_label, command_name
-    ));
+pub fn list_cases(cases: &[TestCase], console: &ConsoleClient) {
     for case in cases {
         console.write_line(&format!("  {:<12} - {}", case.name, case.description));
     }
@@ -28,10 +12,10 @@ pub fn list_cases(
 pub fn run_suite(
     category_tag: &str,
     command_name: &str,
-    selection: Option<&str>,
+    selection_case_name: Option<&str>,
     cases: &[TestCase],
 ) -> bool {
-    if let Some(requested) = selection.filter(|name| *name != "all") {
+    if let Some(requested) = selection_case_name.filter(|name| *name != "all") {
         if let Some(case) = cases.iter().find(|case| case.name == requested) {
             return run_case(category_tag, case);
         } else {

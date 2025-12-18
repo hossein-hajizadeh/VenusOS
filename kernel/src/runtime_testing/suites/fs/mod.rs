@@ -1,11 +1,7 @@
 use crate::{
     drivers::disk::SECTOR_SIZE,
     fs,
-    services::console::ConsoleClient,
-    tests::{
-        registry::TestSuite,
-        runtime::{self, TestCase},
-    },
+    runtime_testing::{TestCase, TestSuite},
     trace_warn,
 };
 use alloc::{vec, vec::Vec};
@@ -35,19 +31,10 @@ const FS_CASES: &[TestCase] = &[
 pub static SUITE: TestSuite = TestSuite {
     name: "fs",
     description: "Filesystem validations",
-    list: list_cases,
-    run,
+    category_label: "Filesystem",
+    category_tag: "FS",
+    cases: FS_CASES,
 };
-
-/// Print available filesystem tests to the console.
-pub fn list_cases(console: &ConsoleClient) {
-    runtime::list_cases("Filesystem", "fs", FS_CASES, console);
-}
-
-/// Run filesystem tests, logging progress via serial trace output.
-pub fn run(selection: Option<&str>) -> bool {
-    runtime::run_suite("FS", "fs", selection, FS_CASES)
-}
 
 fn run_basic_roundtrip() -> bool {
     cleanup(BASIC_FILE);

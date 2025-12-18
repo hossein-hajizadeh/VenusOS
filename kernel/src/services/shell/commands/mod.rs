@@ -1,14 +1,14 @@
 mod debug;
 mod fs;
+mod runtime_testing;
 mod system;
 mod test;
-mod utest;
 
 pub use debug::DebugCommand;
 pub use fs::FsCommand;
+pub use runtime_testing::RuntimeTestingCommand;
 pub use system::SystemCommand;
 pub use test::TestCommand;
-pub use utest::UserTestCommand;
 
 use crate::services::shell::registry::CommandRegistry;
 
@@ -17,6 +17,6 @@ pub fn init_commands(registry: &mut CommandRegistry) {
     registry.register(DebugCommand);
     registry.register(FsCommand);
     registry.register(TestCommand);
-    registry.register(UserTestCommand);
+    registry.register(RuntimeTestingCommand);
     registry.register(SystemCommand);
 }

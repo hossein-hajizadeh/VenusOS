@@ -4,11 +4,7 @@ use crate::{
         idt,
         interrupts::{InterruptIndex, SYSCALL_VECTOR},
     },
-    services::console::ConsoleClient,
-    tests::{
-        registry::TestSuite,
-        runtime::{self, TestCase},
-    },
+    runtime_testing::{TestCase, TestSuite},
     trace_warn,
 };
 use alloc::{vec, vec::Vec};
@@ -30,17 +26,10 @@ const ARCH_CASES: &[TestCase] = &[
 pub static SUITE: TestSuite = TestSuite {
     name: "arch",
     description: "Architecture descriptor tables",
-    list: list_cases,
-    run,
+    category_label: "Architecture",
+    category_tag: "ARCH",
+    cases: ARCH_CASES,
 };
-
-pub fn list_cases(console: &ConsoleClient) {
-    runtime::list_cases("Architecture", "arch", ARCH_CASES, console);
-}
-
-pub fn run(selection: Option<&str>) -> bool {
-    runtime::run_suite("ARCH", "arch", selection, ARCH_CASES)
-}
 
 fn case_gdt_selectors() -> bool {
     let selectors = selectors();

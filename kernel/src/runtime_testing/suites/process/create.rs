@@ -15,11 +15,7 @@ use crate::{
             DEFAULT_USER_STACK_TOP,
         },
     },
-    services::console::ConsoleClient,
-    tests::{
-        registry::TestSuite,
-        runtime::{self, TestCase},
-    },
+    runtime_testing::{TestCase, TestSuite},
     trace_info, trace_warn,
 };
 
@@ -39,17 +35,10 @@ const PROCESS_CASES: &[TestCase] = &[
 pub static SUITE: TestSuite = TestSuite {
     name: "process_create",
     description: "Process creation validations",
-    list: list_cases,
-    run,
+    category_label: "Process/Create",
+    category_tag: "PROC-CRT",
+    cases: PROCESS_CASES,
 };
-
-pub fn list_cases(console: &ConsoleClient) {
-    runtime::list_cases("Process/Create", "process_create", PROCESS_CASES, console);
-}
-
-pub fn run(selection: Option<&str>) -> bool {
-    runtime::run_suite("PROC-CRT", "process_create", selection, PROCESS_CASES)
-}
 
 fn case_create_user_process_maps_stack() -> bool {
     log_remaining("before create_user_process_maps_stack");
