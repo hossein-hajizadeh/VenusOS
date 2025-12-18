@@ -8,8 +8,8 @@ use crate::kernel_core::memory::mem::{self, VmError};
 
 pub const DEFAULT_USER_STACK_SIZE: u64 = 0x4000;
 pub const DEFAULT_USER_STACK_TOP: u64 = 0x0000_0000_8000_0000;
-const KERNEL_PML4_BASE: usize = 256;
-const PML4_ENTRIES: usize = 512;
+pub(crate) const KERNEL_PML4_BASE: usize = 256;
+pub(crate) const PML4_ENTRIES: usize = 512;
 
 #[derive(Clone, Copy, Debug)]
 pub struct AddressSpace {
