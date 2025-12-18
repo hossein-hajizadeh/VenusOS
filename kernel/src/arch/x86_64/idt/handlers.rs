@@ -8,6 +8,7 @@ use crate::{
         interrupts::{InterruptIndex, APIC_ERROR_VECTOR, SPURIOUS_VECTOR},
     },
     drivers::{keyboard, serial, timer},
+    kernel_core::{memory::mem, process},
     services::shell,
     trace_error, trace_info,
 };
@@ -22,12 +23,20 @@ pub fn halt_loop() -> ! {
 /// CPU exception handler for exceptions with error code
 pub extern "x86-interrupt" fn has_err(stack: InterruptStackFrame, code: u64) {
     trace_error!("[IDT] CPU exception code={:#x}: {:?}", code, stack);
+    log_fault_process_info();
+    log_interrupt_context(&stack);
     halt_loop();
 }
 
 /// Double fault handler
 pub extern "x86-interrupt" fn df(stack: InterruptStackFrame, _code: u64) -> ! {
-    trace_error!("[IDT] Double fault: {:?}", stack);
+    trace_error!("[IDT] Double fault encountered");
+    log_fault_process_info();
+    log_interrupt_context(&stack);
+    trace_error!(
+        "[IDT] remaining frames before halt: {}",
+        mem::remaining_frames()
+    );
     halt_loop();
 }
 
@@ -112,4 +121,12 @@ pub(super) fn log_interrupt_context(stack: &InterruptStackFrame) {
             "user"
         }
     );
+}
+
+fn log_fault_process_info() {
+    if let Some(pid) = process::get_current_pid() {
+        trace_error!("[IDT] fault while running PID {}", pid);
+    } else {
+        trace_error!("[IDT] fault with no associated process");
+    }
 }

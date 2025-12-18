@@ -20,7 +20,7 @@ mod timer;
 
 pub use context::switch;
 pub use queue::ReadyQueue;
-pub use spawn::{spawn, spawn_in};
+pub use spawn::{spawn, spawn_in, spawn_user};
 pub use task::{SpawnError, Task, TaskId, TaskInfo, TaskState, ThreadFn};
 
 pub use schedule::{
@@ -49,6 +49,11 @@ pub fn init() {
         .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
         .is_ok()
     {
+        trace_info!(
+            "[SCHED] trampoline={:#x}, idle_stack_base={:#x}",
+            thread_trampoline as usize,
+            unsafe { STACKS[0].as_ptr() as usize }
+        );
         interrupts::without_interrupts(|| {
             spawn::spawn_idle().expect("failed to create idle task");
         });
@@ -119,10 +124,11 @@ fn allocate_slot() -> Option<usize> {
     None
 }
 
-unsafe fn prepare_stack(slot: usize) -> u64 {
+unsafe fn prepare_stack(slot: usize) -> (u64, u64) {
     let stack = &mut STACKS[slot];
-    let mut sp = stack.as_ptr() as u64 + STACK_SIZE as u64;
-    sp &= !0xF;
+    let mut top = stack.as_ptr() as u64 + STACK_SIZE as u64;
+    top &= !0xF;
+    let mut sp = top;
 
     sp -= size_of::<u64>() as u64;
     *(sp as *mut u64) = thread_trampoline as u64;
@@ -140,17 +146,17 @@ unsafe fn prepare_stack(slot: usize) -> u64 {
     sp -= size_of::<u64>() as u64; // r15
     *(sp as *mut u64) = 0;
 
-    sp
+    (sp, top)
 }
 
 extern "C" fn thread_trampoline() -> ! {
-    let entry = interrupts::without_interrupts(|| unsafe {
+    let (entry, pid, is_user) = interrupts::without_interrupts(|| unsafe {
         let current = CURRENT_TASK.expect("no current task");
-        TASKS[current]
-            .as_ref()
-            .map(|t| t.entry)
-            .expect("task missing entry")
+        let task = TASKS[current].as_ref().expect("task missing entry");
+        (task.entry, task.process.id().raw(), task.is_user_mode)
     });
+
+    trace_info!("[SCHED] entering task for PID {} (user={})", pid, is_user);
 
     interrupts::enable();
     entry();
@@ -191,4 +197,11 @@ pub fn get_all_tasks() -> alloc::vec::Vec<task::TaskInfo> {
     });
 
     tasks
+}
+
+/// Return the process handle associated with the currently running task.
+pub fn current_process_handle() -> Option<ProcessHandle> {
+    interrupts::without_interrupts(|| unsafe {
+        CURRENT_TASK.and_then(|id| TASKS[id].as_ref().map(|task| task.process))
+    })
 }

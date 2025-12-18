@@ -7,9 +7,11 @@ use crate::trace_info;
 
 pub use crate::kernel_core::execution::*;
 pub mod address_space;
+pub mod elf;
 pub mod types;
 pub mod user_processes_test;
 
+use crate::kernel_core::scheduler::{self, TaskId};
 pub use address_space::{
     AddressSpace, AddressSpaceError, DEFAULT_USER_STACK_SIZE, DEFAULT_USER_STACK_TOP,
 };
@@ -27,6 +29,8 @@ struct ProcessRecord {
     address_space: AddressSpace,
     state: ProcessState,
     exit_status: Option<ExitStatus>,
+    entry_point: Option<VirtAddr>,
+    stack_pointer: Option<VirtAddr>,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -60,6 +64,8 @@ pub fn create_process(space: AddressSpace) -> Result<ProcessHandle, ProcessError
                 address_space: space,
                 state: ProcessState::Running,
                 exit_status: None,
+                entry_point: None,
+                stack_pointer: None,
             });
             return Ok(ProcessHandle::new(pid));
         }
@@ -82,6 +88,32 @@ fn lookup(id: ProcessId) -> Option<ProcessRecord> {
     for record in table.iter().flatten() {
         if record.id == id {
             return Some(*record);
+        }
+    }
+    None
+}
+
+fn set_user_entry(id: ProcessId, entry: VirtAddr, stack: VirtAddr) -> Result<(), ProcessError> {
+    let mut table = PROCESS_TABLE.lock();
+    for record in table.iter_mut() {
+        if let Some(proc) = record {
+            if proc.id == id {
+                proc.entry_point = Some(entry);
+                proc.stack_pointer = Some(stack);
+                return Ok(());
+            }
+        }
+    }
+    Err(ProcessError::ProcessNotFound)
+}
+
+fn user_entry_info(id: ProcessId) -> Option<(VirtAddr, VirtAddr)> {
+    let table = PROCESS_TABLE.lock();
+    for record in table.iter().flatten() {
+        if record.id == id {
+            if let (Some(entry), Some(stack)) = (record.entry_point, record.stack_pointer) {
+                return Some((entry, stack));
+            }
         }
     }
     None
@@ -155,11 +187,64 @@ pub fn create_user_process_from_elf(image: &[u8]) -> Result<LoadedUserProcess, P
     })?;
 
     let handle = create_process(address_space)?;
+    set_user_entry(
+        handle.id(),
+        load_info.entry,
+        VirtAddr::new(DEFAULT_USER_STACK_TOP),
+    )
+    .map_err(|_| ProcessError::ProcessNotFound)?;
     Ok(LoadedUserProcess {
         handle,
         entry_point: load_info.entry,
         stack_pointer: VirtAddr::new(DEFAULT_USER_STACK_TOP),
     })
+}
+
+/// Spawn a task that loads the ELF into user mode and begins execution.
+pub fn spawn_user_process_from_elf(image: &[u8]) -> Result<(ProcessHandle, TaskId), ProcessError> {
+    let loaded = create_user_process_from_elf(image)?;
+    match scheduler::spawn_user(user_process_entry, loaded.handle) {
+        Ok(task_id) => {
+            crate::trace_info!(
+                "[PROCESS] spawned user PID {} as task {}",
+                loaded.handle.id().raw(),
+                task_id.0
+            );
+            Ok((loaded.handle, task_id))
+        }
+        Err(_) => Err(ProcessError::TaskLimitReached),
+    }
+}
+
+fn user_process_entry() {
+    crate::trace_info!("[PROCESS] user_process_entry start");
+    let handle = match scheduler::current_process_handle() {
+        Some(proc) => proc,
+        None => {
+            crate::trace_warn!("[PROCESS] user task missing process handle");
+            scheduler::finish_current();
+        }
+    };
+
+    let (entry, stack) = match user_entry_info(handle.id()) {
+        Some(info) => info,
+        None => {
+            crate::trace_warn!(
+                "[PROCESS] no entry info for user process {}",
+                handle.id().raw()
+            );
+            let _ = destroy_process(handle);
+            scheduler::finish_current();
+        }
+    };
+
+    crate::trace_info!(
+        "[PROCESS] entering user process {} at {:#x}",
+        handle.id().raw(),
+        entry.as_u64()
+    );
+
+    crate::kernel_core::execution::enter_user_mode(entry, stack);
 }
 
 fn update_process_state(

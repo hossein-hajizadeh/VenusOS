@@ -2,6 +2,8 @@ use crate::kernel_core::process::AddressSpace;
 use crate::kernel_core::scheduler::{
     TaskState, CURRENT_TASK, NEED_RESCHED, READY_QUEUE, STARTED, TASKS,
 };
+use crate::trace_info;
+use x86_64::VirtAddr;
 
 pub fn schedule(requeue_current: bool) {
     let were_enabled = x86_64::instructions::interrupts::are_enabled();
@@ -61,6 +63,21 @@ pub unsafe fn schedule_impl(requeue_current: bool, were_enabled: bool, from_inte
         x86_64::instructions::interrupts::enable();
     }
 
+    let prev_pid = prev.and_then(|id| TASKS[id].as_ref().map(|t| t.process.id().raw()));
+    let next_pid = TASKS[next_id]
+        .as_ref()
+        .map(|t| t.process.id().raw())
+        .unwrap_or(0);
+    trace_info!(
+        "[SCHED] switch {:?} -> {} (user={})",
+        prev_pid,
+        next_pid,
+        TASKS[next_id]
+            .as_ref()
+            .map(|t| t.is_user_mode)
+            .unwrap_or(false)
+    );
+
     switch_to(prev, next_id);
 
     x86_64::instructions::interrupts::disable();
@@ -106,6 +123,9 @@ pub unsafe fn switch_to(prev: Option<usize>, next: usize) {
         let task = TASKS[next].as_mut().expect("next task missing");
         let space = task.process.address_space();
         activate_address_space(space);
+        if task.is_user_mode {
+            crate::arch::x86_64::gdt::set_privilege_stack(VirtAddr::new(task.kernel_stack_top));
+        }
         task.state = TaskState::Running;
         task.wake_tick = None;
         task.stack_ptr

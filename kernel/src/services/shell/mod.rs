@@ -106,11 +106,12 @@ pub fn start() {
         if command.is_empty() {
             continue;
         }
+        trace_info!("[SHELL] command: {} Start", command);
 
         handle_command(command, &console);
         console::push_history(command);
 
-        trace_info!("[SHELL] command: {}", command);
+        trace_info!("[SHELL] command: {} End", command);
         scheduler::maybe_yield();
     }
 }

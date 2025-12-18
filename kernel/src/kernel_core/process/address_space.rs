@@ -7,7 +7,9 @@ use x86_64::{
 use crate::kernel_core::memory::mem::{self, VmError};
 
 pub const DEFAULT_USER_STACK_SIZE: u64 = 0x4000;
-pub const DEFAULT_USER_STACK_TOP: u64 = 0x0000_0000_8000_0000;
+pub const USER_VIRT_BASE: u64 = 0x0000_0080_0000_0000;
+const USER_VIRT_SPAN: u64 = 0x0000_0080_0000_0000;
+pub const DEFAULT_USER_STACK_TOP: u64 = USER_VIRT_BASE + USER_VIRT_SPAN - 0x1000;
 pub(crate) const KERNEL_PML4_BASE: usize = 256;
 pub(crate) const PML4_ENTRIES: usize = 512;
 
@@ -46,6 +48,7 @@ impl AddressSpace {
         let frame = mem::allocate_frame().ok_or(AddressSpaceError::FrameExhausted)?;
         mem::zero_frame(frame);
         unsafe {
+            debug_kernel_entries();
             inherit_kernel_half(frame);
         }
         Ok(Self { root: frame })
@@ -97,8 +100,21 @@ unsafe fn clone_active_root(target: PhysFrame) {
 unsafe fn inherit_kernel_half(target: PhysFrame) {
     let src = active_root_table();
     let dst = &mut *pml4_ptr(target);
-    for entry in KERNEL_PML4_BASE..PML4_ENTRIES {
-        dst[entry] = src[entry].clone();
+    for idx in 0..PML4_ENTRIES {
+        let entry = src[idx].clone();
+        if idx >= KERNEL_PML4_BASE {
+            dst[idx] = entry;
+            continue;
+        }
+        if entry.is_unused() {
+            dst[idx].set_unused();
+            continue;
+        }
+        if !entry.flags().contains(PageTableFlags::USER_ACCESSIBLE) {
+            dst[idx] = entry;
+        } else {
+            dst[idx].set_unused();
+        }
     }
 }
 
@@ -113,4 +129,38 @@ fn active_cr3_frame() -> PhysFrame {
 
 fn pml4_ptr(frame: PhysFrame) -> *mut PageTable {
     frame.start_address().as_u64() as *mut PageTable
+}
+
+unsafe fn debug_kernel_entries() {
+    let src = active_root_table();
+    let mut low = 0;
+    let mut high = 0;
+    for idx in 0..KERNEL_PML4_BASE {
+        if !src[idx].is_unused() {
+            low += 1;
+            crate::trace_info!(
+                "[ADDR] low entry {} addr={:#x} flags={:?}",
+                idx,
+                src[idx].addr().as_u64(),
+                src[idx].flags()
+            );
+        }
+    }
+    for idx in KERNEL_PML4_BASE..PML4_ENTRIES {
+        if !src[idx].is_unused() {
+            high += 1;
+            crate::trace_info!(
+                "[ADDR] high entry {} addr={:#x} flags={:?}",
+                idx,
+                src[idx].addr().as_u64(),
+                src[idx].flags()
+            );
+        }
+    }
+    crate::trace_info!(
+        "[ADDR] kernel entries low={} high={} base={}",
+        low,
+        high,
+        KERNEL_PML4_BASE
+    );
 }

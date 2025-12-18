@@ -7,42 +7,31 @@ user_entry_stub:
     # Entry point for switching to user mode
     # Arguments: rdi = stack_top, rsi = entry_point
     
-    # Save current kernel context (minimal save for stability)
-    push %rbp
-    push %rbx
-    
-    # Setup stack for IRETQ
-    # Stack will be: SS, RSP, RFLAGS, CS, RIP
-    
-    # Disable interrupts
     cli
-    
-    # Setup user stack pointer
-    mov %rdi, %rsp
-    
-    # Push user stack segment (ring 3 data segment)
-    mov $0x20, %rax       # User data selector (ring 3)
-    push %rax
-    
-    # Push user stack pointer (already in rsp)
-    push %rsp
-    
-    # Push RFLAGS with IF bit set
+
+    mov %rdi, %rax        # user stack pointer
+    mov %rsi, %rbx        # user entry point
+
+    mov $0x23, %rcx       # user data selector (RPL=3)
+    push %rcx             # SS
+    push %rax             # RSP
+
     pushf
     pop %rax
-    or $0x200, %rax       # Set interrupt flag
-    push %rax
-    
-    # Push user code segment (ring 3 code segment)
-    mov $0x18, %rax       # User code selector (ring 3)
-    push %rax
-    
-    # Push user entry point
-    push %rsi
-    
-    # Enable interrupts and return to user mode
-    sti
-    iretq                 # Return to user mode
+    or $0x200, %rax       # ensure IF set
+    push %rax             # RFLAGS
+
+    mov $0x1B, %rcx       # user code selector (RPL=3)
+    push %rcx             # CS
+    push %rbx             # RIP
+
+    mov $0x23, %ax
+    mov %ax, %ds
+    mov %ax, %es
+    mov %ax, %fs
+    mov %ax, %gs
+
+    iretq
 
 .global user_return_stub
 user_return_stub:

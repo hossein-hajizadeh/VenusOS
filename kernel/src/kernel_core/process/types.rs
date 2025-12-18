@@ -15,6 +15,7 @@ pub enum ProcessError {
     FrameExhausted,
     MapFailed,
     InvalidImage,
+    TaskLimitReached,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

@@ -12,6 +12,7 @@ pub enum TaskState {
 pub struct Task {
     pub id: usize,
     pub stack_ptr: u64,
+    pub kernel_stack_top: u64,
     pub entry: ThreadFn,
     pub state: TaskState,
     pub wake_tick: Option<u64>,

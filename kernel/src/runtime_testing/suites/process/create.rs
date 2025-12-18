@@ -1,4 +1,4 @@
-use alloc::{vec, vec::Vec};
+use alloc::vec::Vec;
 use x86_64::structures::paging::PageSize;
 use x86_64::{
     registers::control::Cr3,
@@ -11,7 +11,9 @@ use crate::{
     kernel_core::{
         memory::mem,
         process::{
-            self, AddressSpace, ProcessError, ProcessHandle, DEFAULT_USER_STACK_SIZE,
+            self,
+            elf::{build_console_demo_elf, DEMO_ENTRY_ADDR},
+            AddressSpace, ProcessError, ProcessHandle, DEFAULT_USER_STACK_SIZE,
             DEFAULT_USER_STACK_TOP,
         },
     },
@@ -101,8 +103,8 @@ fn case_create_user_process_table_full() -> bool {
 }
 
 fn case_create_user_process_from_elf() -> bool {
-    const TEST_ENTRY: u64 = 0x0040_0000;
-    let image = build_runtime_test_elf(TEST_ENTRY);
+    const TEST_ENTRY: u64 = DEMO_ENTRY_ADDR;
+    let image = build_console_demo_elf("[ELF] Hello from runtime test!\n");
     match process::create_user_process_from_elf(&image) {
         Ok(loaded) => {
             if loaded.entry_point.as_u64() != TEST_ENTRY {
@@ -163,97 +165,6 @@ fn cleanup_handles(handles: &[ProcessHandle]) {
     for handle in handles {
         cleanup_process(*handle);
     }
-}
-
-fn build_runtime_test_elf(entry: u64) -> Vec<u8> {
-    const HEADER_SIZE: usize = 64;
-    const PROGRAM_HEADER_SIZE: usize = 56;
-    const PROGRAM_OFFSET: usize = 0x200;
-    const MESSAGE: &[u8] = b"[ELF] Hello from runtime test!\n";
-
-    let mut code: Vec<u8> = Vec::new();
-
-    // mov rax, SyscallNumber::ConsoleWrite (1)
-    code.extend_from_slice(&[0x48, 0xC7, 0xC0, 0x01, 0x00, 0x00, 0x00]);
-
-    // lea rbx, [rip + msg]
-    code.extend_from_slice(&[0x48, 0x8D, 0x1D]);
-    let lea_disp_pos = code.len();
-    code.extend_from_slice(&[0u8; 4]);
-    let lea_next_offset = code.len();
-
-    // mov rcx, message_len (placeholder)
-    code.extend_from_slice(&[0x48, 0xB9]);
-    let msg_len_pos = code.len();
-    code.extend_from_slice(&[0u8; 8]);
-
-    // int 0x80
-    code.extend_from_slice(&[0xCD, 0x80]);
-
-    // mov rax, SyscallNumber::ProcessExit (20)
-    code.extend_from_slice(&[0x48, 0xC7, 0xC0, 0x14, 0x00, 0x00, 0x00]);
-    // xor rbx, rbx (exit code 0)
-    code.extend_from_slice(&[0x48, 0x31, 0xDB]);
-    // int 0x80
-    code.extend_from_slice(&[0xCD, 0x80]);
-    // hlt (should never reach)
-    code.push(0xF4);
-
-    let message_offset = code.len();
-    code.extend_from_slice(MESSAGE);
-    let message_len = MESSAGE.len() as u64;
-
-    // Patch LEA displacement
-    let disp = (message_offset as isize - lea_next_offset as isize) as i32;
-    code[lea_disp_pos..lea_disp_pos + 4].copy_from_slice(&disp.to_le_bytes());
-
-    // Patch message length
-    code[msg_len_pos..msg_len_pos + 8].copy_from_slice(&message_len.to_le_bytes());
-
-    let total_len = PROGRAM_OFFSET + code.len();
-    let mut image = vec![0u8; total_len];
-
-    image[..4].copy_from_slice(b"\x7FELF");
-    image[4] = 2;
-    image[5] = 1;
-    image[6] = 1;
-
-    write_u16(&mut image, 16, 2);
-    write_u16(&mut image, 18, 0x3E);
-    write_u32(&mut image, 20, 1);
-    write_u64(&mut image, 24, entry);
-    write_u64(&mut image, 32, HEADER_SIZE as u64);
-    write_u64(&mut image, 40, 0);
-    write_u32(&mut image, 48, 0);
-    write_u16(&mut image, 52, HEADER_SIZE as u16);
-    write_u16(&mut image, 54, PROGRAM_HEADER_SIZE as u16);
-    write_u16(&mut image, 56, 1);
-
-    let ph = HEADER_SIZE;
-    write_u32(&mut image, ph, 1);
-    write_u32(&mut image, ph + 4, 5); // R + X
-    write_u64(&mut image, ph + 8, PROGRAM_OFFSET as u64);
-    write_u64(&mut image, ph + 16, entry);
-    write_u64(&mut image, ph + 24, entry);
-    write_u64(&mut image, ph + 32, code.len() as u64);
-    write_u64(&mut image, ph + 40, code.len() as u64);
-    write_u64(&mut image, ph + 48, 0x1000);
-
-    image[PROGRAM_OFFSET..PROGRAM_OFFSET + code.len()].copy_from_slice(&code);
-
-    image
-}
-
-fn write_u16(buf: &mut [u8], offset: usize, value: u16) {
-    buf[offset..offset + 2].copy_from_slice(&value.to_le_bytes());
-}
-
-fn write_u32(buf: &mut [u8], offset: usize, value: u32) {
-    buf[offset..offset + 4].copy_from_slice(&value.to_le_bytes());
-}
-
-fn write_u64(buf: &mut [u8], offset: usize, value: u64) {
-    buf[offset..offset + 8].copy_from_slice(&value.to_le_bytes());
 }
 
 fn ensure_page_mapped(root: &PageTable, addr: u64) -> Result<(), &'static str> {

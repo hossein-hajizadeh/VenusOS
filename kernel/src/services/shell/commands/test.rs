@@ -1,10 +1,14 @@
 use crate::{
     kernel_core::{self, scheduler},
     services::console::ConsoleClient,
-    services::shell::registry::{CommandError, CommandHandler, CommandResult},
+    services::shell::{
+        completion::complete_phrases,
+        registry::{CommandError, CommandHandler, CommandResult},
+    },
     trace_info,
 };
 use alloc::format;
+use alloc::{string::String, vec::Vec};
 
 /// Test command handler for various system tests
 pub struct TestCommand;
@@ -15,7 +19,7 @@ impl CommandHandler for TestCommand {
     }
 
     fn description(&self) -> &'static str {
-        "Test commands: hello, user-space, exit"
+        "Test commands: hello, user-space, exit, user-elf"
     }
 
     fn execute(&self, args: &[&str], console: &ConsoleClient) -> CommandResult {
@@ -24,6 +28,7 @@ impl CommandHandler for TestCommand {
             console.write_line("  test hello         - Create hello world process");
             console.write_line("  test user-space    - Test user space functionality");
             console.write_line("  test exit          - Test process exit functionality");
+            console.write_line("  test user-elf      - Build and run demo user ELF");
             return Ok(());
         }
 
@@ -31,11 +36,23 @@ impl CommandHandler for TestCommand {
             "hello" => self.handle_hello_command(args, console),
             "user-space" | "us" => self.handle_user_space_command(args, console),
             "exit" => self.handle_exit_command(args, console),
+            "user-elf" | "elf" => self.handle_user_elf_command(console),
             _ => {
                 console.write_line(&format!("Unknown test command: {}", args[0]));
                 Ok(())
             }
         }
+    }
+
+    fn complete(&self, line: &str) -> Option<String> {
+        const COMMAND_VARIANTS: &[&str] = &[
+            "test ",
+            "test hello",
+            "test user-space",
+            "test user-elf",
+            "test exit",
+        ];
+        complete_phrases(line, COMMAND_VARIANTS)
     }
 }
 
@@ -52,6 +69,32 @@ impl TestCommand {
 
     fn handle_exit_command(&self, _args: &[&str], console: &ConsoleClient) -> CommandResult {
         test_process_exit(console);
+        Ok(())
+    }
+
+    fn handle_user_elf_command(&self, console: &ConsoleClient) -> CommandResult {
+        const MESSAGE: &str = "[USER ELF] Hello from user mode!\n";
+        console.write_line("[USER_ELF] Building demo ELF image...");
+        let image = kernel_core::process::elf::build_console_demo_elf(MESSAGE);
+        trace_info!("[USER_ELF] built ELF ({} bytes)", image.len());
+        match kernel_core::process::spawn_user_process_from_elf(&image) {
+            Ok((handle, task_id)) => {
+                console.write_line(&format!(
+                    "[USER_ELF] Spawned PID {} (task {})",
+                    handle.id().raw(),
+                    task_id.0
+                ));
+                trace_info!(
+                    "[USER_ELF] PID {} task {} launched",
+                    handle.id().raw(),
+                    task_id.0
+                );
+            }
+            Err(err) => {
+                console.write_line(&format!("[USER_ELF] Failed to spawn: {:?}", err));
+                trace_info!("[USER_ELF] spawn failed: {:?}", err);
+            }
+        }
         Ok(())
     }
 }

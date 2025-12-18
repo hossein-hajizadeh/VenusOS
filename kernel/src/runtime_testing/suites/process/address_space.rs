@@ -20,7 +20,7 @@ use x86_64::{
 const ADDRESS_SPACE_CASES: &[TestCase] = &[
     TestCase {
         name: "inherit_kernel_half",
-        description: "user spaces copy the kernel half and clear user entries",
+        description: "user spaces keep supervisor kernel mappings and clear user entries",
         run: case_inherit_kernel_half,
     },
     TestCase {
@@ -63,11 +63,38 @@ fn case_inherit_kernel_half() -> bool {
     let user_root = unsafe { table_from_frame(user_frame) };
 
     for idx in 0..KERNEL_PML4_BASE {
-        if !user_root[idx].is_unused() {
+        let kernel_entry = &kernel_root[idx];
+        let user_entry = &user_root[idx];
+        if kernel_entry.is_unused() {
+            if !user_entry.is_unused() {
+                trace_warn!(
+                    "[UTEST][PROC-AS] entry {} expected unused (kernel {:?}, user {:?})",
+                    idx,
+                    kernel_entry,
+                    user_entry
+                );
+                return false;
+            }
+            continue;
+        }
+        let kernel_flags = kernel_entry.flags();
+        if kernel_flags.contains(PageTableFlags::USER_ACCESSIBLE) {
+            if !user_entry.is_unused() {
+                trace_warn!(
+                    "[UTEST][PROC-AS] entry {} should be cleared due to USER flag (user {:?})",
+                    idx,
+                    user_entry
+                );
+                return false;
+            }
+            continue;
+        }
+        if user_entry.addr() != kernel_entry.addr() || user_entry.flags() != kernel_flags {
             trace_warn!(
-                "[UTEST][PROC-AS] user space entry {} should be unused but was {:?}",
+                "[UTEST][PROC-AS] supervisor entry {} mismatch (kernel {:?}, user {:?})",
                 idx,
-                user_root[idx]
+                kernel_entry,
+                user_entry
             );
             return false;
         }
