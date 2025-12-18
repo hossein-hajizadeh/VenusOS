@@ -162,6 +162,11 @@ fn remove_process(id: ProcessId) -> Result<(), ProcessError> {
     Err(ProcessError::ProcessNotFound)
 }
 
+/// Forcefully remove a process record (primarily for testing/cleanup flows)
+pub fn destroy_process(handle: ProcessHandle) -> Result<(), ProcessError> {
+    remove_process(handle.id())
+}
+
 /// Main process exit function - never returns
 pub fn process_exit(exit_code: i32) -> ! {
     let current_process = match get_current_process() {

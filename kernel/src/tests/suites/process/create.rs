@@ -1,0 +1,206 @@
+use alloc::vec::Vec;
+use x86_64::structures::paging::PageSize;
+use x86_64::{
+    registers::control::Cr3,
+    structures::paging::{
+        page_table::PageTableEntry, PageTable, PageTableFlags, PhysFrame, Size4KiB,
+    },
+};
+
+use crate::{
+    kernel_core::{
+        memory::mem,
+        process::{
+            self, AddressSpace, ProcessError, ProcessHandle, DEFAULT_USER_STACK_SIZE,
+            DEFAULT_USER_STACK_TOP,
+        },
+    },
+    services::console::ConsoleClient,
+    tests::{
+        registry::UTestSuite,
+        runtime::{self, TestCase},
+    },
+    trace_info, trace_warn,
+};
+
+const PROCESS_CASES: &[TestCase] = &[
+    TestCase {
+        name: "create_user_process_maps_stack",
+        description: "successful creation sets up separate address space and stack",
+        run: case_create_user_process_maps_stack,
+    },
+    TestCase {
+        name: "create_user_process_table_full",
+        description: "table full condition surfaces as ProcessError::TableFull",
+        run: case_create_user_process_table_full,
+    },
+];
+
+pub static SUITE: UTestSuite = UTestSuite {
+    name: "process_create",
+    description: "Process creation validations",
+    list: list_cases,
+    run,
+};
+
+pub fn list_cases(console: &ConsoleClient) {
+    runtime::list_cases("Process/Create", "process_create", PROCESS_CASES, console);
+}
+
+pub fn run(selection: Option<&str>) -> bool {
+    runtime::run_suite("PROC-CRT", "process_create", selection, PROCESS_CASES)
+}
+
+fn case_create_user_process_maps_stack() -> bool {
+    log_remaining("before create_user_process_maps_stack");
+    let handle = match process::create_user_process(dummy_entry) {
+        Ok(handle) => handle,
+        Err(err) => {
+            trace_warn!(
+                "[UTEST][PROC-CRT] create_user_process failed unexpectedly: {:?}",
+                err
+            );
+            return false;
+        }
+    };
+
+    let result = validate_handle(&handle);
+    cleanup_process(handle);
+    log_remaining("after create_user_process_maps_stack");
+    result
+}
+
+fn case_create_user_process_table_full() -> bool {
+    log_remaining("before create_user_process_table_full");
+    let mut handles: Vec<ProcessHandle> = Vec::new();
+    let mut saw_table_full = false;
+    let mut created = 0usize;
+    loop {
+        trace_info!("11111111");
+        match process::create_user_process(dummy_entry) {
+            Ok(handle) => {
+                created += 1;
+                trace_info!(
+                    "[UTEST][PROC-CRT] created user process {} (frames remaining: {})",
+                    created,
+                    mem::remaining_frames()
+                );
+                handles.push(handle);
+            }
+            Err(ProcessError::TableFull) => {
+                saw_table_full = true;
+                trace_info!(
+                    "[UTEST][PROC-CRT] observed TableFull after {} processes",
+                    created
+                );
+                break;
+            }
+            Err(err) => {
+                trace_warn!("[UTEST][PROC-CRT] expected table full but saw {:?}", err);
+                break;
+            }
+        }
+    }
+
+    cleanup_handles(&handles);
+    log_remaining("after create_user_process_table_full");
+    saw_table_full
+}
+
+fn validate_handle(handle: &ProcessHandle) -> bool {
+    let (kernel_frame, _) = Cr3::read();
+    let user_space = handle.address_space();
+    if user_space.cr3_frame() == kernel_frame {
+        trace_warn!("[UTEST][PROC-CRT] user process reused active kernel CR3");
+        return false;
+    }
+    verify_stack_mapping(&user_space)
+}
+
+fn verify_stack_mapping(space: &AddressSpace) -> bool {
+    let user_root = unsafe { table_from_frame(space.cr3_frame()) };
+    let expected_base = DEFAULT_USER_STACK_TOP - DEFAULT_USER_STACK_SIZE;
+    let mut addr = expected_base;
+    while addr < DEFAULT_USER_STACK_TOP {
+        if let Err(reason) = ensure_page_mapped(user_root, addr) {
+            trace_warn!(
+                "[UTEST][PROC-CRT] stack page {:#x} missing/invalid: {}",
+                addr,
+                reason
+            );
+            return false;
+        }
+        addr += Size4KiB::SIZE as u64;
+    }
+    true
+}
+
+fn cleanup_process(handle: ProcessHandle) {
+    let _ = process::destroy_process(handle);
+}
+
+fn cleanup_handles(handles: &[ProcessHandle]) {
+    for handle in handles {
+        cleanup_process(*handle);
+    }
+}
+
+fn ensure_page_mapped(root: &PageTable, addr: u64) -> Result<(), &'static str> {
+    let (l4, l3, l2, l1) = page_indices(addr);
+    let level3 = table_from_entry(&root[l4]).ok_or("missing level-3 table")?;
+    let level2 = table_from_entry(&level3[l3]).ok_or("missing level-2 table")?;
+    let level1 = table_from_entry(&level2[l2]).ok_or("missing level-1 table")?;
+    let entry = &level1[l1];
+    if entry.is_unused() {
+        return Err("level-1 entry unused");
+    }
+    let flags = entry.flags();
+    if !flags.contains(PageTableFlags::PRESENT) {
+        return Err("level-1 entry not present");
+    }
+    if !flags.contains(PageTableFlags::USER_ACCESSIBLE) {
+        return Err("level-1 entry missing USER flag");
+    }
+    if !flags.contains(PageTableFlags::WRITABLE) {
+        return Err("level-1 entry missing WRITABLE flag");
+    }
+    if !flags.contains(PageTableFlags::NO_EXECUTE) {
+        return Err("level-1 entry missing NX flag");
+    }
+    Ok(())
+}
+
+fn table_from_entry(entry: &PageTableEntry) -> Option<&'static PageTable> {
+    if entry.is_unused() {
+        return None;
+    }
+    let flags = entry.flags();
+    if !flags.contains(PageTableFlags::PRESENT) || flags.contains(PageTableFlags::HUGE_PAGE) {
+        return None;
+    }
+    Some(unsafe { &*(entry.addr().as_u64() as *const PageTable) })
+}
+
+unsafe fn table_from_frame(frame: PhysFrame) -> &'static PageTable {
+    &*(frame.start_address().as_u64() as *const PageTable)
+}
+
+fn page_indices(addr: u64) -> (usize, usize, usize, usize) {
+    const MASK: u64 = 0x1ff;
+    (
+        ((addr >> 39) & MASK) as usize,
+        ((addr >> 30) & MASK) as usize,
+        ((addr >> 21) & MASK) as usize,
+        ((addr >> 12) & MASK) as usize,
+    )
+}
+
+fn dummy_entry() {}
+
+fn log_remaining(context: &str) {
+    trace_info!(
+        "[UTEST][PROC-CRT] {}: {} frames remaining",
+        context,
+        mem::remaining_frames()
+    );
+}

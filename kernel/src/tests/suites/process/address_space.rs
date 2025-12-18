@@ -1,14 +1,17 @@
 use crate::{
-    kernel_core::process::{
-        address_space::{KERNEL_PML4_BASE, PML4_ENTRIES},
-        AddressSpace, DEFAULT_USER_STACK_SIZE, DEFAULT_USER_STACK_TOP,
+    kernel_core::{
+        memory::mem,
+        process::{
+            address_space::{KERNEL_PML4_BASE, PML4_ENTRIES},
+            AddressSpace, DEFAULT_USER_STACK_SIZE, DEFAULT_USER_STACK_TOP,
+        },
     },
     services::console::ConsoleClient,
     tests::{
         registry::UTestSuite,
         runtime::{self, TestCase},
     },
-    trace_warn,
+    trace_info, trace_warn,
 };
 use x86_64::structures::paging::PageSize;
 use x86_64::{
@@ -28,6 +31,11 @@ const ADDRESS_SPACE_CASES: &[TestCase] = &[
         name: "stack_mapping_layout",
         description: "user stacks map the expected range and size",
         run: case_stack_mapping_layout,
+    },
+    TestCase {
+        name: "capacity_probe",
+        description: "measure how many address spaces we can create sequentially",
+        run: case_capacity_probe,
     },
 ];
 
@@ -190,4 +198,53 @@ fn page_indices(addr: u64) -> (usize, usize, usize, usize) {
         ((addr >> 21) & MASK) as usize,
         ((addr >> 12) & MASK) as usize,
     )
+}
+
+fn case_capacity_probe() -> bool {
+    trace_info!(
+        "[UTEST][PROC-AS] capacity probe starting with {} frames remaining",
+        mem::remaining_frames()
+    );
+    let mut count = 0usize;
+    loop {
+        trace_info!("[UTEST][PROC-AS] Count: #{}", count);
+        match AddressSpace::new_user() {
+            Ok(space) => {
+                count += 1;
+                trace_info!(
+                    "[UTEST][PROC-AS] created AddressSpace #{}, frames remaining: {}",
+                    count,
+                    mem::remaining_frames()
+                );
+                if let Err(err) =
+                    space.map_user_stack(DEFAULT_USER_STACK_SIZE, DEFAULT_USER_STACK_TOP)
+                {
+                    trace_warn!(
+                        "[UTEST][PROC-AS] map_user_stack failed for space {}: {:?}",
+                        count,
+                        err
+                    );
+                    break;
+                }
+            }
+            Err(err) => {
+                trace_warn!(
+                    "[UTEST][PROC-AS] new_user failed after {} spaces: {:?}",
+                    count,
+                    err
+                );
+                break;
+            }
+        }
+
+        if (count == 1) {
+            break;
+        }
+    }
+    trace_info!(
+        "[UTEST][PROC-AS] capacity probe finished after {} spaces, frames remaining: {}",
+        count,
+        mem::remaining_frames()
+    );
+    count > 0
 }

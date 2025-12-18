@@ -13,6 +13,7 @@ pub fn ensure_registry_ready() {
         registry::register_suite(&suites::arch::SUITE);
         registry::register_suite(&suites::memory::FRAME_SUITE);
         registry::register_suite(&suites::memory::PAGING_SUITE);
-        registry::register_suite(&suites::process::SUITE);
+        registry::register_suite(&suites::process::ADDRESS_SPACE_SUITE);
+        registry::register_suite(&suites::process::CREATE_SUITE);
     });
 }
