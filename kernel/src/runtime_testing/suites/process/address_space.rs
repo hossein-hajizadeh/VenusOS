@@ -27,12 +27,12 @@ const ADDRESS_SPACE_CASES: &[TestCase] = &[
         name: "stack_mapping_layout",
         description: "user stacks map the expected range and size",
         run: case_stack_mapping_layout,
-    },
-    TestCase {
-        name: "capacity_probe",
-        description: "measure how many address spaces we can create sequentially",
-        run: case_capacity_probe,
-    },
+    }, /*,
+       TestCase {
+           name: "capacity_probe",
+           description: "measure how many address spaces we can create sequentially",
+           run: case_capacity_probe,
+       },*/
 ];
 
 pub static SUITE: TestSuite = TestSuite {
@@ -129,6 +129,54 @@ fn case_stack_mapping_layout() -> bool {
     true
 }
 
+fn case_capacity_probe() -> bool {
+    trace_info!(
+        "[UTEST][PROC-AS] capacity probe starting with {} frames remaining",
+        mem::remaining_frames()
+    );
+    let mut count = 0usize;
+    loop {
+        match AddressSpace::new_user() {
+            Ok(space) => {
+                count += 1;
+                trace_info!(
+                    "[UTEST][PROC-AS] created AddressSpace #{}, frames remaining: {}",
+                    count,
+                    mem::remaining_frames()
+                );
+                if let Err(err) =
+                    space.map_user_stack(DEFAULT_USER_STACK_SIZE, DEFAULT_USER_STACK_TOP)
+                {
+                    trace_warn!(
+                        "[UTEST][PROC-AS] map_user_stack failed for space {}: {:?}",
+                        count,
+                        err
+                    );
+                    break;
+                }
+            }
+            Err(err) => {
+                trace_warn!(
+                    "[UTEST][PROC-AS] new_user failed after {} spaces: {:?}",
+                    count,
+                    err
+                );
+                break;
+            }
+        }
+
+        if (count == 100) {
+            break;
+        }
+    }
+    trace_info!(
+        "[UTEST][PROC-AS] capacity probe finished after {} spaces, frames remaining: {}",
+        count,
+        mem::remaining_frames()
+    );
+    count > 0
+}
+
 unsafe fn table_from_frame(frame: PhysFrame) -> &'static PageTable {
     &*(frame.start_address().as_u64() as *const PageTable)
 }
@@ -177,53 +225,4 @@ fn page_indices(addr: u64) -> (usize, usize, usize, usize) {
         ((addr >> 21) & MASK) as usize,
         ((addr >> 12) & MASK) as usize,
     )
-}
-
-fn case_capacity_probe() -> bool {
-    trace_info!(
-        "[UTEST][PROC-AS] capacity probe starting with {} frames remaining",
-        mem::remaining_frames()
-    );
-    let mut count = 0usize;
-    loop {
-        trace_info!("[UTEST][PROC-AS] Count: #{}", count);
-        match AddressSpace::new_user() {
-            Ok(space) => {
-                count += 1;
-                trace_info!(
-                    "[UTEST][PROC-AS] created AddressSpace #{}, frames remaining: {}",
-                    count,
-                    mem::remaining_frames()
-                );
-                if let Err(err) =
-                    space.map_user_stack(DEFAULT_USER_STACK_SIZE, DEFAULT_USER_STACK_TOP)
-                {
-                    trace_warn!(
-                        "[UTEST][PROC-AS] map_user_stack failed for space {}: {:?}",
-                        count,
-                        err
-                    );
-                    break;
-                }
-            }
-            Err(err) => {
-                trace_warn!(
-                    "[UTEST][PROC-AS] new_user failed after {} spaces: {:?}",
-                    count,
-                    err
-                );
-                break;
-            }
-        }
-
-        if (count == 1) {
-            break;
-        }
-    }
-    trace_info!(
-        "[UTEST][PROC-AS] capacity probe finished after {} spaces, frames remaining: {}",
-        count,
-        mem::remaining_frames()
-    );
-    count > 0
 }

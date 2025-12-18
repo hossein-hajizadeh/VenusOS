@@ -21,4 +21,6 @@ SECTIONS {
         *(COMMON)
         *(.bss.heap*)
     }
+
+    kernel_end = .;
 }

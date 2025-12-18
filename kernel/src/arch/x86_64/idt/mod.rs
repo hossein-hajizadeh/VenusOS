@@ -1,5 +1,8 @@
 //! Interrupt Descriptor Table (IDT) management
-use x86_64::{structures::idt::InterruptDescriptorTable, PrivilegeLevel, VirtAddr};
+use x86_64::{
+    structures::idt::{InterruptDescriptorTable, InterruptStackFrame},
+    PrivilegeLevel, VirtAddr,
+};
 
 use crate::arch::x86_64::{
     gdt::DF_IST,
@@ -7,6 +10,7 @@ use crate::arch::x86_64::{
 };
 
 mod handlers;
+mod handlers_invalid_opcode;
 mod handlers_no_error;
 mod handlers_page_fault;
 mod syscall;
@@ -22,9 +26,6 @@ pub use handlers_page_fault::pf;
 
 pub use syscall::{syscall_int80_handler, SavedRegisters};
 
-/// Re-export commonly used types for external modules
-pub use x86_64::structures::idt::InterruptStackFrame;
-
 /// Initialize the Interrupt Descriptor Table (IDT)
 pub fn init() {
     unsafe {
@@ -39,7 +40,7 @@ pub fn init() {
         IDT.bound_range_exceeded
             .set_handler_fn(handlers_no_error::bound_range_exceeded);
         IDT.invalid_opcode
-            .set_handler_fn(handlers_no_error::invalid_opcode);
+            .set_handler_fn(handlers_invalid_opcode::invalid_opcode);
         IDT.device_not_available
             .set_handler_fn(handlers_no_error::device_not_available);
 

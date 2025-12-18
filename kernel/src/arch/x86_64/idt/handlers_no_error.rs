@@ -33,7 +33,6 @@ simple_handler!(non_maskable_interrupt, "Non-Maskable Interrupt");
 simple_handler!(breakpoint, "Breakpoint Exception");
 simple_handler!(overflow, "Overflow Exception");
 simple_handler!(bound_range_exceeded, "Bound Range Exceeded Exception");
-simple_handler!(invalid_opcode, "Invalid Opcode Exception");
 simple_handler!(device_not_available, "Device Not Available Exception");
 simple_handler!(x87_floating_point, "x87 Floating Point Exception");
 simple_handler!(simd_floating_point, "SIMD Floating Point Exception");
