@@ -1,7 +1,7 @@
-use ::x86_64::registers::control::Cr3;
 use alloc::format;
 use core::sync::atomic::{AtomicU16, Ordering};
 use spin::Mutex;
+use x86_64::{registers::control::Cr3, VirtAddr};
 
 use crate::trace_info;
 
@@ -129,6 +129,37 @@ pub fn create_user_process(_entry_point: fn()) -> Result<ProcessHandle, ProcessE
     // Store entry point information (for now we'll need to handle this differently)
 
     Ok(process_handle)
+}
+
+/// Information about a user process loaded from an ELF image.
+pub struct LoadedUserProcess {
+    pub handle: ProcessHandle,
+    pub entry_point: VirtAddr,
+    pub stack_pointer: VirtAddr,
+}
+
+/// Create a new user process by loading a 64-bit ELF image into a fresh address space.
+pub fn create_user_process_from_elf(image: &[u8]) -> Result<LoadedUserProcess, ProcessError> {
+    use crate::kernel_core::execution::{load_elf_image, ElfLoadError};
+
+    let address_space = AddressSpace::new_user().map_err(|_| ProcessError::FrameExhausted)?;
+
+    address_space
+        .map_user_stack(DEFAULT_USER_STACK_SIZE, DEFAULT_USER_STACK_TOP)
+        .map_err(|_| ProcessError::MapFailed)?;
+
+    let load_info = load_elf_image(&address_space, image).map_err(|err| match err {
+        ElfLoadError::FrameExhausted => ProcessError::FrameExhausted,
+        ElfLoadError::MapFailed => ProcessError::MapFailed,
+        _ => ProcessError::InvalidImage,
+    })?;
+
+    let handle = create_process(address_space)?;
+    Ok(LoadedUserProcess {
+        handle,
+        entry_point: load_info.entry,
+        stack_pointer: VirtAddr::new(DEFAULT_USER_STACK_TOP),
+    })
 }
 
 fn update_process_state(

@@ -14,6 +14,7 @@ pub enum ProcessError {
     ProcessNotFound,
     FrameExhausted,
     MapFailed,
+    InvalidImage,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
