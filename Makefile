@@ -27,7 +27,7 @@ all: iso
 build:
 	CARGO_TARGET_DIR=$(BUILD_DIR) cargo +nightly build --release -Z build-std=core,alloc,compiler_builtins --target $(TARGET_TRIPLE)
 
-errors:
+err:
 	CARGO_TARGET_DIR=$(BUILD_DIR) RUSTFLAGS="-A warnings" cargo +nightly build --release -Z build-std=core,alloc,compiler_builtins --target $(TARGET_TRIPLE)
 
 
@@ -64,7 +64,6 @@ runm0: iso $(DISK_IMG)
 run: iso $(DISK_IMG)
 	qemu-system-x86_64 -cdrom VenusOS.iso -drive format=raw,file=$(DISK_IMG),if=ide -serial stdio -m 512M
 
-# Debug builds with GDB and QEMU monitor
 debug: iso $(DISK_IMG)
 	qemu-system-x86_64 -cdrom VenusOS.iso -drive format=raw,file=$(DISK_IMG),if=ide \
 	-serial stdio -m 512M -S -s -monitor telnet:127.0.0.1:4444,server,nowait

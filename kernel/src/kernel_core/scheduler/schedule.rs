@@ -68,15 +68,12 @@ pub unsafe fn schedule_impl(requeue_current: bool, were_enabled: bool, from_inte
         .as_ref()
         .map(|t| t.process.id().raw())
         .unwrap_or(0);
-    trace_info!(
+    /*  trace_info!(
         "[SCHED] switch {:?} -> {} (user={})",
         prev_pid,
         next_pid,
-        TASKS[next_id]
-            .as_ref()
-            .map(|t| t.is_user_mode)
-            .unwrap_or(false)
-    );
+        TASKS[next_id].as_ref().map(|t| t.is_user_mode).unwrap_or(false)
+    );*/
 
     switch_to(prev, next_id);
 

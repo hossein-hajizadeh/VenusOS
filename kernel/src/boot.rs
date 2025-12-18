@@ -23,6 +23,7 @@ pub fn start_runtime() -> ! {
     drivers::keyboard::init();
     scheduler::init();
     drivers::timer::init();
+    drivers::pci::init();
     drivers::disk::init();
     drivers::disk::self_test();
     fs::simple::init();
