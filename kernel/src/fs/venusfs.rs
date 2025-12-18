@@ -1,11 +1,15 @@
 use alloc::vec::Vec;
 use core::{
     convert::TryInto,
+    ptr,
     sync::atomic::{AtomicBool, Ordering},
 };
 
 use crate::{
-    fs::block_device::{self, BlockDevice, BlockError},
+    fs::{
+        block_device::{self, BlockDevice, BlockError},
+        mount::{self, MountError},
+    },
     trace_info, trace_warn,
 };
 use spin::RwLock;
@@ -23,6 +27,7 @@ const VERSION: u32 = 1;
 
 static INITIALIZED: AtomicBool = AtomicBool::new(false);
 static DEVICE: RwLock<Option<&'static dyn BlockDevice>> = RwLock::new(None);
+const DEFAULT_MOUNT: &str = "/";
 
 #[derive(Clone, Copy)]
 struct Superblock {
@@ -86,6 +91,7 @@ pub enum FsError {
     NotInitialized,
     UnsupportedBlockSize,
     NoBlockDevice,
+    InvalidPath,
 }
 
 impl From<BlockError> for FsError {
@@ -95,23 +101,14 @@ impl From<BlockError> for FsError {
 }
 
 pub fn init() {
-    init_with_device(block_device::disk::device());
-}
-
-pub fn init_with_device(device: &'static dyn BlockDevice) {
-    if let Err(err) = configure_device(device) {
-        trace_warn!("[FS] failed to configure device: {:?}", err);
+    let device = block_device::disk::device();
+    if let Err(err) = mount::mount(DEFAULT_MOUNT, device) {
+        trace_warn!("[FS] failed to register default mount: {:?}", err);
         return;
     }
-
-    let result = mount_or_format();
-    match result {
-        Ok(()) => {
-            trace_info!("[FS] venusfs ready");
-        }
-        Err(err) => {
-            trace_warn!("[FS] failed to init filesystem: {:?}", err);
-        }
+    match ensure_active_device(device).and_then(|_| mount_or_format()) {
+        Ok(()) => trace_info!("[FS] venusfs ready"),
+        Err(err) => trace_warn!("[FS] failed to init filesystem: {:?}", err),
     }
 }
 
@@ -119,6 +116,8 @@ pub fn list_files<F>(mut visit: F) -> Result<(), FsError>
 where
     F: FnMut(&str, u32),
 {
+    let device = resolve_mount(DEFAULT_MOUNT)?;
+    ensure_active_device(device)?;
     ensure_ready()?;
     load_directory()?;
     unsafe {
@@ -134,9 +133,11 @@ where
 }
 
 pub fn read_file(name: &str, out: &mut Vec<u8>) -> Result<(), FsError> {
+    let (device, filename) = resolve_file_target(name)?;
+    ensure_active_device(device)?;
     ensure_ready()?;
     load_directory()?;
-    let entry = find_entry(name)?.clone();
+    let entry = find_entry(filename)?.clone();
     out.clear();
     out.reserve(entry.length as usize);
     let mut sector = [0u8; BLOCK_SIZE];
@@ -154,15 +155,17 @@ pub fn read_file(name: &str, out: &mut Vec<u8>) -> Result<(), FsError> {
 }
 
 pub fn write_file(name: &str, data: &[u8]) -> Result<(), FsError> {
+    let (device, filename) = resolve_file_target(name)?;
+    ensure_active_device(device)?;
     ensure_ready()?;
     load_directory()?;
-    if name.len() == 0 || name.len() > NAME_LEN {
+    if filename.is_empty() || filename.len() > NAME_LEN {
         return Err(FsError::NameTooLong);
     }
 
     let sectors_needed = ((data.len() + BLOCK_SIZE - 1) / BLOCK_SIZE).max(1) as u32;
 
-    let mut entry_idx = find_entry_index(name);
+    let mut entry_idx = find_entry_index(filename);
     if entry_idx.is_none() {
         entry_idx = find_free_entry();
     }
@@ -183,7 +186,7 @@ pub fn write_file(name: &str, data: &[u8]) -> Result<(), FsError> {
 
     unsafe {
         let entry = &mut DIRECTORY[idx];
-        entry.set_name(name);
+        entry.set_name(filename);
         entry.start_lba = start_lba;
         entry.sectors = sectors_needed;
         entry.length = data.len() as u32;
@@ -197,9 +200,11 @@ pub fn write_file(name: &str, data: &[u8]) -> Result<(), FsError> {
 }
 
 pub fn delete_file(name: &str) -> Result<(), FsError> {
+    let (device, filename) = resolve_file_target(name)?;
+    ensure_active_device(device)?;
     ensure_ready()?;
     load_directory()?;
-    let idx = find_entry_index(name).ok_or(FsError::NotFound)?;
+    let idx = find_entry_index(filename).ok_or(FsError::NotFound)?;
     unsafe {
         DIRECTORY[idx] = DirEntry::empty();
         flush_directory()?;
@@ -208,6 +213,8 @@ pub fn delete_file(name: &str) -> Result<(), FsError> {
 }
 
 pub fn format() -> Result<(), FsError> {
+    let device = resolve_mount(DEFAULT_MOUNT)?;
+    ensure_active_device(device)?;
     unsafe {
         SUPERBLOCK = Superblock::empty();
     }
@@ -338,6 +345,44 @@ fn find_entry_index(name: &str) -> Option<usize> {
 
 fn find_free_entry() -> Option<usize> {
     unsafe { DIRECTORY.iter().position(|entry| !entry.is_used()) }
+}
+
+fn resolve_mount(path: &str) -> Result<&'static dyn BlockDevice, FsError> {
+    let target = if path.is_empty() { DEFAULT_MOUNT } else { path };
+    let (device, _) = mount::resolve_path(target).map_err(|_| FsError::InvalidPath)?;
+    Ok(device)
+}
+
+fn resolve_file_target<'a>(path: &'a str) -> Result<(&'static dyn BlockDevice, &'a str), FsError> {
+    let target = if path.is_empty() { DEFAULT_MOUNT } else { path };
+    let (device, remainder) = mount::resolve_path(target).map_err(|_| FsError::InvalidPath)?;
+    let name = if target.starts_with('/') {
+        remainder
+    } else {
+        target
+    };
+    if name.is_empty() {
+        return Err(FsError::InvalidPath);
+    }
+    Ok((device, name))
+}
+
+fn ensure_active_device(device: &'static dyn BlockDevice) -> Result<(), FsError> {
+    let needs_switch = {
+        let current = DEVICE.read();
+        match *current {
+            Some(current) => !ptr::eq(current, device),
+            None => true,
+        }
+    };
+    if needs_switch {
+        configure_device(device)?;
+        INITIALIZED.store(false, Ordering::Release);
+    }
+    if !INITIALIZED.load(Ordering::Acquire) {
+        mount_or_format()?;
+    }
+    Ok(())
 }
 
 fn configure_device(device: &'static dyn BlockDevice) -> Result<(), FsError> {

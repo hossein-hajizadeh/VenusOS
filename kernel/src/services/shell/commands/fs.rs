@@ -152,6 +152,7 @@ fn print_fs_error(console: &ConsoleClient, err: fs::venusfs::FsError) {
         NotInitialized => "filesystem not ready",
         UnsupportedBlockSize => "unsupported block size",
         NoBlockDevice => "no block device available",
+        InvalidPath => "invalid path",
     };
     trace_warn!("[FS] error: {:?}", err);
     console.write_line(msg);
