@@ -26,7 +26,7 @@ pub fn start_runtime() -> ! {
     drivers::pci::init();
     drivers::disk::init();
     drivers::disk::self_test();
-    fs::simple::init();
+    fs::venusfs::init();
     trace_info!("[BOOT] Runtime initialization complete");
 
     interrupts::enable();

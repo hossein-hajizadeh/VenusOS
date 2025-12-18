@@ -4,12 +4,17 @@ use core::{
     sync::atomic::{AtomicBool, Ordering},
 };
 
-use crate::{drivers::disk, trace_info, trace_warn};
+use crate::{
+    fs::block_device::{self, BlockDevice, BlockError},
+    trace_info, trace_warn,
+};
+use spin::RwLock;
 
 const SUPERBLOCK_LBA: u32 = 1;
 const DIR_START_LBA: u32 = 2;
 const DIR_SECTORS: usize = 4;
-const DIR_BUFFER_LEN: usize = DIR_SECTORS * disk::SECTOR_SIZE;
+const BLOCK_SIZE: usize = 512;
+const DIR_BUFFER_LEN: usize = DIR_SECTORS * BLOCK_SIZE;
 const NAME_LEN: usize = 16;
 const ENTRY_SIZE: usize = 32;
 const DIRECTORY_ENTRIES: usize = (DIR_BUFFER_LEN / ENTRY_SIZE);
@@ -17,6 +22,7 @@ const SIGNATURE: &[u8; 8] = b"VENUSFS\0";
 const VERSION: u32 = 1;
 
 static INITIALIZED: AtomicBool = AtomicBool::new(false);
+static DEVICE: RwLock<Option<&'static dyn BlockDevice>> = RwLock::new(None);
 
 #[derive(Clone, Copy)]
 struct Superblock {
@@ -73,20 +79,31 @@ static mut DIRECTORY: [DirEntry; DIRECTORY_ENTRIES] = [DirEntry::empty(); DIRECT
 
 #[derive(Debug)]
 pub enum FsError {
-    Disk(disk::DiskError),
+    Block(BlockError),
     NameTooLong,
     NotFound,
     DirectoryFull,
     NotInitialized,
+    UnsupportedBlockSize,
+    NoBlockDevice,
 }
 
-impl From<disk::DiskError> for FsError {
-    fn from(value: disk::DiskError) -> Self {
-        FsError::Disk(value)
+impl From<BlockError> for FsError {
+    fn from(value: BlockError) -> Self {
+        FsError::Block(value)
     }
 }
 
 pub fn init() {
+    init_with_device(block_device::disk::device());
+}
+
+pub fn init_with_device(device: &'static dyn BlockDevice) {
+    if let Err(err) = configure_device(device) {
+        trace_warn!("[FS] failed to configure device: {:?}", err);
+        return;
+    }
+
     let result = mount_or_format();
     match result {
         Ok(()) => {
@@ -122,14 +139,14 @@ pub fn read_file(name: &str, out: &mut Vec<u8>) -> Result<(), FsError> {
     let entry = find_entry(name)?.clone();
     out.clear();
     out.reserve(entry.length as usize);
-    let mut sector = [0u8; disk::SECTOR_SIZE];
+    let mut sector = [0u8; BLOCK_SIZE];
     let mut remaining = entry.length as usize;
     for offset in 0..entry.sectors {
-        disk::read_sector(entry.start_lba + offset, &mut sector)?;
+        read_block(entry.start_lba + offset, &mut sector)?;
         if remaining == 0 {
             break;
         }
-        let take = remaining.min(disk::SECTOR_SIZE);
+        let take = remaining.min(BLOCK_SIZE);
         out.extend_from_slice(&sector[..take]);
         remaining -= take;
     }
@@ -143,7 +160,7 @@ pub fn write_file(name: &str, data: &[u8]) -> Result<(), FsError> {
         return Err(FsError::NameTooLong);
     }
 
-    let sectors_needed = ((data.len() + disk::SECTOR_SIZE - 1) / disk::SECTOR_SIZE).max(1) as u32;
+    let sectors_needed = ((data.len() + BLOCK_SIZE - 1) / BLOCK_SIZE).max(1) as u32;
 
     let mut entry_idx = find_entry_index(name);
     if entry_idx.is_none() {
@@ -153,15 +170,15 @@ pub fn write_file(name: &str, data: &[u8]) -> Result<(), FsError> {
 
     let start_lba = unsafe { SUPERBLOCK.next_free_lba };
 
-    let mut sector = [0u8; disk::SECTOR_SIZE];
+    let mut sector = [0u8; BLOCK_SIZE];
     for i in 0..sectors_needed as usize {
-        let offset = i * disk::SECTOR_SIZE;
+        let offset = i * BLOCK_SIZE;
         sector.fill(0);
         if offset < data.len() {
-            let chunk = &data[offset..data.len().min(offset + disk::SECTOR_SIZE)];
+            let chunk = &data[offset..data.len().min(offset + BLOCK_SIZE)];
             sector[..chunk.len()].copy_from_slice(chunk);
         }
-        disk::write_sector(start_lba + i as u32, &sector)?;
+        write_block(start_lba + i as u32, &sector)?;
     }
 
     unsafe {
@@ -194,10 +211,10 @@ pub fn format() -> Result<(), FsError> {
     unsafe {
         SUPERBLOCK = Superblock::empty();
     }
-    let mut zero = [0u8; disk::SECTOR_SIZE];
-    disk::write_sector(SUPERBLOCK_LBA, &zero)?;
+    let mut zero = [0u8; BLOCK_SIZE];
+    write_block(SUPERBLOCK_LBA, &zero)?;
     for i in 0..DIR_SECTORS {
-        disk::write_sector(DIR_START_LBA + i as u32, &zero)?;
+        write_block(DIR_START_LBA + i as u32, &zero)?;
     }
     unsafe {
         DIRECTORY = [DirEntry::empty(); DIRECTORY_ENTRIES];
@@ -229,8 +246,8 @@ fn ensure_ready() -> Result<(), FsError> {
 }
 
 fn load_superblock() -> Result<(), FsError> {
-    let mut sector = [0u8; disk::SECTOR_SIZE];
-    disk::read_sector(SUPERBLOCK_LBA, &mut sector)?;
+    let mut sector = [0u8; BLOCK_SIZE];
+    read_block(SUPERBLOCK_LBA, &mut sector)?;
     if &sector[..SIGNATURE.len()] != SIGNATURE {
         return Err(FsError::NotFound);
     }
@@ -248,10 +265,10 @@ fn load_superblock() -> Result<(), FsError> {
 fn load_directory() -> Result<(), FsError> {
     let mut buffer = [0u8; DIR_BUFFER_LEN];
     for i in 0..DIR_SECTORS {
-        let mut sector = [0u8; disk::SECTOR_SIZE];
-        disk::read_sector(DIR_START_LBA + i as u32, &mut sector)?;
-        let start = i * disk::SECTOR_SIZE;
-        buffer[start..start + disk::SECTOR_SIZE].copy_from_slice(&sector);
+        let mut sector = [0u8; BLOCK_SIZE];
+        read_block(DIR_START_LBA + i as u32, &mut sector)?;
+        let start = i * BLOCK_SIZE;
+        buffer[start..start + BLOCK_SIZE].copy_from_slice(&sector);
     }
 
     for (idx, entry) in unsafe { DIRECTORY.iter_mut().enumerate() } {
@@ -267,14 +284,14 @@ fn load_directory() -> Result<(), FsError> {
 }
 
 fn write_superblock_with_signature() -> Result<(), FsError> {
-    let mut sector = [0u8; disk::SECTOR_SIZE];
+    let mut sector = [0u8; BLOCK_SIZE];
     sector[..SIGNATURE.len()].copy_from_slice(SIGNATURE);
     sector[8..12].copy_from_slice(&VERSION.to_le_bytes());
     sector[12..16].copy_from_slice(&(DIR_START_LBA as u32).to_le_bytes());
     sector[16..20].copy_from_slice(&(DIR_SECTORS as u32).to_le_bytes());
     let next = unsafe { SUPERBLOCK.next_free_lba };
     sector[20..24].copy_from_slice(&next.to_le_bytes());
-    disk::write_sector(SUPERBLOCK_LBA, &sector)?;
+    write_block(SUPERBLOCK_LBA, &sector)?;
     Ok(())
 }
 
@@ -298,9 +315,9 @@ fn flush_directory() -> Result<(), FsError> {
     }
 
     for i in 0..DIR_SECTORS {
-        let start = i * disk::SECTOR_SIZE;
-        let sector = &buffer[start..start + disk::SECTOR_SIZE];
-        disk::write_sector(DIR_START_LBA + i as u32, sector)?;
+        let start = i * BLOCK_SIZE;
+        let sector = &buffer[start..start + BLOCK_SIZE];
+        write_block(DIR_START_LBA + i as u32, sector)?;
     }
     Ok(())
 }
@@ -321,4 +338,30 @@ fn find_entry_index(name: &str) -> Option<usize> {
 
 fn find_free_entry() -> Option<usize> {
     unsafe { DIRECTORY.iter().position(|entry| !entry.is_used()) }
+}
+
+fn configure_device(device: &'static dyn BlockDevice) -> Result<(), FsError> {
+    if device.block_size() != BLOCK_SIZE {
+        return Err(FsError::UnsupportedBlockSize);
+    }
+    *DEVICE.write() = Some(device);
+    Ok(())
+}
+
+fn block_device() -> Result<&'static dyn BlockDevice, FsError> {
+    DEVICE
+        .read()
+        .as_ref()
+        .copied()
+        .ok_or(FsError::NoBlockDevice)
+}
+
+fn read_block(lba: u32, buffer: &mut [u8]) -> Result<(), FsError> {
+    let device = block_device()?;
+    device.read_block(lba, buffer).map_err(FsError::from)
+}
+
+fn write_block(lba: u32, buffer: &[u8]) -> Result<(), FsError> {
+    let device = block_device()?;
+    device.write_block(lba, buffer).map_err(FsError::from)
 }

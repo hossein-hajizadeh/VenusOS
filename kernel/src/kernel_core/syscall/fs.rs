@@ -17,7 +17,7 @@ pub fn write(args: &SyscallArgs) -> SyscallReturn {
         Err(err) => return SyscallReturn::error(err),
     };
 
-    match fs::simple::write_file(name, data) {
+    match fs::venusfs::write_file(name, data) {
         Ok(()) => SyscallReturn::value(data.len() as u64),
         Err(err) => SyscallReturn::error(map_fs_error(err)),
     }
@@ -37,7 +37,7 @@ pub fn read(args: &SyscallArgs) -> SyscallReturn {
     }
 
     let mut data = Vec::new();
-    match fs::simple::read_file(name, &mut data) {
+    match fs::venusfs::read_file(name, &mut data) {
         Ok(()) => {
             if data.len() > buffer.len() {
                 return SyscallReturn::error(SyscallError::BufferTooSmall);
@@ -54,19 +54,21 @@ pub fn delete(args: &SyscallArgs) -> SyscallReturn {
         Ok(text) => text,
         Err(err) => return SyscallReturn::error(err),
     };
-    match fs::simple::delete_file(name) {
+    match fs::venusfs::delete_file(name) {
         Ok(()) => SyscallReturn::value(0),
         Err(err) => SyscallReturn::error(map_fs_error(err)),
     }
 }
 
-fn map_fs_error(err: fs::simple::FsError) -> SyscallError {
-    use fs::simple::FsError::*;
+fn map_fs_error(err: fs::venusfs::FsError) -> SyscallError {
+    use fs::venusfs::FsError::*;
     match err {
-        Disk(_) => SyscallError::Io,
+        Block(_) => SyscallError::Io,
         NameTooLong => SyscallError::FsNameTooLong,
         NotFound => SyscallError::FsNotFound,
         DirectoryFull => SyscallError::FsDirectoryFull,
         NotInitialized => SyscallError::FsNotInitialized,
+        UnsupportedBlockSize => SyscallError::Io,
+        NoBlockDevice => SyscallError::Io,
     }
 }

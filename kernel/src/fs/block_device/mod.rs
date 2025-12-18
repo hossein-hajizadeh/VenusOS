@@ -1,0 +1,14 @@
+pub mod disk;
+
+#[derive(Debug, Clone, Copy)]
+pub enum BlockError {
+    NotReady,
+    Io,
+    BufferTooSmall,
+}
+
+pub trait BlockDevice: Send + Sync {
+    fn block_size(&self) -> usize;
+    fn read_block(&self, lba: u32, buffer: &mut [u8]) -> Result<(), BlockError>;
+    fn write_block(&self, lba: u32, buffer: &[u8]) -> Result<(), BlockError>;
+}

@@ -40,13 +40,13 @@ fn run_basic_roundtrip() -> bool {
     cleanup(BASIC_FILE);
 
     let data = b"venus-utest-basic";
-    if let Err(err) = fs::simple::write_file(BASIC_FILE, data) {
+    if let Err(err) = fs::venusfs::write_file(BASIC_FILE, data) {
         report_fs_error("write basic file", err);
         return false;
     }
 
     let mut buffer = Vec::new();
-    if let Err(err) = fs::simple::read_file(BASIC_FILE, &mut buffer) {
+    if let Err(err) = fs::venusfs::read_file(BASIC_FILE, &mut buffer) {
         report_fs_error("read basic file", err);
         cleanup(BASIC_FILE);
         return false;
@@ -63,7 +63,7 @@ fn run_basic_roundtrip() -> bool {
         return false;
     }
 
-    match fs::simple::delete_file(BASIC_FILE) {
+    match fs::venusfs::delete_file(BASIC_FILE) {
         Ok(()) => {}
         Err(err) => {
             report_fs_error("delete basic file", err);
@@ -71,8 +71,8 @@ fn run_basic_roundtrip() -> bool {
         }
     }
 
-    match fs::simple::read_file(BASIC_FILE, &mut buffer) {
-        Err(fs::simple::FsError::NotFound) => {}
+    match fs::venusfs::read_file(BASIC_FILE, &mut buffer) {
+        Err(fs::venusfs::FsError::NotFound) => {}
         Ok(()) => {
             trace_warn!("[UTEST][FS] basic file still readable after delete");
             return false;
@@ -94,7 +94,7 @@ fn run_multi_sector_roundtrip() -> bool {
         *byte = (idx as u8).wrapping_mul(13).wrapping_add(7);
     }
 
-    if let Err(err) = fs::simple::write_file(MULTI_FILE, &data) {
+    if let Err(err) = fs::venusfs::write_file(MULTI_FILE, &data) {
         report_fs_error("write multi-sector", err);
         return false;
     }
@@ -105,7 +105,7 @@ fn run_multi_sector_roundtrip() -> bool {
     }
 
     let mut buffer = Vec::new();
-    if let Err(err) = fs::simple::read_file(MULTI_FILE, &mut buffer) {
+    if let Err(err) = fs::venusfs::read_file(MULTI_FILE, &mut buffer) {
         report_fs_error("read multi-sector", err);
         cleanup(MULTI_FILE);
         return false;
@@ -125,13 +125,13 @@ fn run_overwrite_flow() -> bool {
     cleanup(OVERWRITE_FILE);
 
     let first = vec![0xAA; 128];
-    if let Err(err) = fs::simple::write_file(OVERWRITE_FILE, &first) {
+    if let Err(err) = fs::venusfs::write_file(OVERWRITE_FILE, &first) {
         report_fs_error("write initial overwrite file", err);
         return false;
     }
 
     let second = vec![0x55; 32];
-    if let Err(err) = fs::simple::write_file(OVERWRITE_FILE, &second) {
+    if let Err(err) = fs::venusfs::write_file(OVERWRITE_FILE, &second) {
         report_fs_error("rewrite overwrite file", err);
         cleanup(OVERWRITE_FILE);
         return false;
@@ -143,7 +143,7 @@ fn run_overwrite_flow() -> bool {
     }
 
     let mut buffer = Vec::new();
-    if let Err(err) = fs::simple::read_file(OVERWRITE_FILE, &mut buffer) {
+    if let Err(err) = fs::venusfs::read_file(OVERWRITE_FILE, &mut buffer) {
         report_fs_error("read overwrite file", err);
         cleanup(OVERWRITE_FILE);
         return false;
@@ -160,16 +160,16 @@ fn run_overwrite_flow() -> bool {
 }
 
 fn cleanup(name: &str) {
-    match fs::simple::delete_file(name) {
+    match fs::venusfs::delete_file(name) {
         Ok(()) => {}
-        Err(fs::simple::FsError::NotFound) => {}
+        Err(fs::venusfs::FsError::NotFound) => {}
         Err(err) => report_fs_error("cleanup", err),
     }
 }
 
 fn check_listed_length(name: &str, expected: u32) -> bool {
     let mut found = None;
-    if let Err(err) = fs::simple::list_files(|n, size| {
+    if let Err(err) = fs::venusfs::list_files(|n, size| {
         if n == name {
             found = Some(size);
         }
@@ -196,6 +196,6 @@ fn check_listed_length(name: &str, expected: u32) -> bool {
     }
 }
 
-fn report_fs_error(context: &str, err: fs::simple::FsError) {
+fn report_fs_error(context: &str, err: fs::venusfs::FsError) {
     trace_warn!("[UTEST][FS] {} error: {:?}", context, err);
 }

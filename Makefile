@@ -8,7 +8,6 @@ OBJCOPY       ?= llvm-objcopy
 DISK_IMG     ?= disk.img
 DISK_SIZE    ?= 64M
 
-
 BOOT_SRCS    = kernel/src/boot/multiboot2_header.S \
                kernel/src/boot/long_mode.S
 BOOT_OBJS    = $(patsubst kernel/src/boot/%.S,$(BUILD_DIR)/boot/%.o,$(BOOT_SRCS))

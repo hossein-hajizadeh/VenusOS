@@ -47,7 +47,7 @@ impl CommandHandler for FsCommand {
 
 impl FsCommand {
     fn handle_ls_command(&self, _args: &[&str], console: &ConsoleClient) -> CommandResult {
-        match fs::simple::list_files(|name, size| {
+        match fs::venusfs::list_files(|name, size| {
             let line = format!("{} ({} bytes)", name, size);
             console.write_line(&line);
         }) {
@@ -67,7 +67,7 @@ impl FsCommand {
 
         let name = args[1];
         let mut data = Vec::new();
-        match fs::simple::read_file(name, &mut data) {
+        match fs::venusfs::read_file(name, &mut data) {
             Ok(()) => {
                 if let Ok(text) = core::str::from_utf8(&data) {
                     console.write_line(text);
@@ -97,7 +97,7 @@ impl FsCommand {
             String::from(body)
         };
 
-        match fs::simple::write_file(name, full_body.as_bytes()) {
+        match fs::venusfs::write_file(name, full_body.as_bytes()) {
             Ok(()) => {
                 console.write_line("File written successfully");
                 Ok(())
@@ -116,7 +116,7 @@ impl FsCommand {
         }
 
         let name = args[1];
-        match fs::simple::delete_file(name) {
+        match fs::venusfs::delete_file(name) {
             Ok(()) => {
                 console.write_line("File deleted successfully");
                 Ok(())
@@ -129,7 +129,7 @@ impl FsCommand {
     }
 
     fn handle_format_command(&self, _args: &[&str], console: &ConsoleClient) -> CommandResult {
-        match fs::simple::format() {
+        match fs::venusfs::format() {
             Ok(()) => {
                 console.write_line("File system formatted successfully");
                 Ok(())
@@ -142,14 +142,16 @@ impl FsCommand {
     }
 }
 
-fn print_fs_error(console: &ConsoleClient, err: fs::simple::FsError) {
-    use fs::simple::FsError::*;
+fn print_fs_error(console: &ConsoleClient, err: fs::venusfs::FsError) {
+    use fs::venusfs::FsError::*;
     let msg = match err {
-        Disk(_) => "disk io error",
+        Block(_) => "block device I/O error",
         NameTooLong => "file name too long",
         NotFound => "file not found",
         DirectoryFull => "directory full",
         NotInitialized => "filesystem not ready",
+        UnsupportedBlockSize => "unsupported block size",
+        NoBlockDevice => "no block device available",
     };
     trace_warn!("[FS] error: {:?}", err);
     console.write_line(msg);
