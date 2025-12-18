@@ -1,5 +1,4 @@
-use alloc::vec;
-use alloc::vec::Vec;
+use alloc::{vec, vec::Vec};
 use x86_64::structures::paging::PageSize;
 use x86_64::{
     registers::control::Cr3,
@@ -170,9 +169,48 @@ fn build_runtime_test_elf(entry: u64) -> Vec<u8> {
     const HEADER_SIZE: usize = 64;
     const PROGRAM_HEADER_SIZE: usize = 56;
     const PROGRAM_OFFSET: usize = 0x200;
-    const PAYLOAD: &[u8] = &[0xF4, 0xEB, 0xFE]; // hlt + endless loop (should fault if executed)
+    const MESSAGE: &[u8] = b"[ELF] Hello from runtime test!\n";
 
-    let total_len = PROGRAM_OFFSET + PAYLOAD.len();
+    let mut code: Vec<u8> = Vec::new();
+
+    // mov rax, SyscallNumber::ConsoleWrite (1)
+    code.extend_from_slice(&[0x48, 0xC7, 0xC0, 0x01, 0x00, 0x00, 0x00]);
+
+    // lea rbx, [rip + msg]
+    code.extend_from_slice(&[0x48, 0x8D, 0x1D]);
+    let lea_disp_pos = code.len();
+    code.extend_from_slice(&[0u8; 4]);
+    let lea_next_offset = code.len();
+
+    // mov rcx, message_len (placeholder)
+    code.extend_from_slice(&[0x48, 0xB9]);
+    let msg_len_pos = code.len();
+    code.extend_from_slice(&[0u8; 8]);
+
+    // int 0x80
+    code.extend_from_slice(&[0xCD, 0x80]);
+
+    // mov rax, SyscallNumber::ProcessExit (20)
+    code.extend_from_slice(&[0x48, 0xC7, 0xC0, 0x14, 0x00, 0x00, 0x00]);
+    // xor rbx, rbx (exit code 0)
+    code.extend_from_slice(&[0x48, 0x31, 0xDB]);
+    // int 0x80
+    code.extend_from_slice(&[0xCD, 0x80]);
+    // hlt (should never reach)
+    code.push(0xF4);
+
+    let message_offset = code.len();
+    code.extend_from_slice(MESSAGE);
+    let message_len = MESSAGE.len() as u64;
+
+    // Patch LEA displacement
+    let disp = (message_offset as isize - lea_next_offset as isize) as i32;
+    code[lea_disp_pos..lea_disp_pos + 4].copy_from_slice(&disp.to_le_bytes());
+
+    // Patch message length
+    code[msg_len_pos..msg_len_pos + 8].copy_from_slice(&message_len.to_le_bytes());
+
+    let total_len = PROGRAM_OFFSET + code.len();
     let mut image = vec![0u8; total_len];
 
     image[..4].copy_from_slice(b"\x7FELF");
@@ -197,11 +235,11 @@ fn build_runtime_test_elf(entry: u64) -> Vec<u8> {
     write_u64(&mut image, ph + 8, PROGRAM_OFFSET as u64);
     write_u64(&mut image, ph + 16, entry);
     write_u64(&mut image, ph + 24, entry);
-    write_u64(&mut image, ph + 32, PAYLOAD.len() as u64);
-    write_u64(&mut image, ph + 40, PAYLOAD.len() as u64);
+    write_u64(&mut image, ph + 32, code.len() as u64);
+    write_u64(&mut image, ph + 40, code.len() as u64);
     write_u64(&mut image, ph + 48, 0x1000);
 
-    image[PROGRAM_OFFSET..PROGRAM_OFFSET + PAYLOAD.len()].copy_from_slice(PAYLOAD);
+    image[PROGRAM_OFFSET..PROGRAM_OFFSET + code.len()].copy_from_slice(&code);
 
     image
 }
