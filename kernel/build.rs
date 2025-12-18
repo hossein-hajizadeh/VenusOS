@@ -15,4 +15,8 @@ fn main() {
 
         cc::Build::new().file(file).flag("-m64").compile(filename);
     }
+
+    println!(
+        "cargo:rerun-if-changed=../welcome_app/target/x86_64-unknown-none/release/welcome_app"
+    );
 }

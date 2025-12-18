@@ -7,6 +7,7 @@ use crate::trace_info;
 
 pub use crate::kernel_core::execution::*;
 pub mod address_space;
+pub mod bundled_apps;
 pub mod elf;
 pub mod types;
 pub mod user_processes_test;

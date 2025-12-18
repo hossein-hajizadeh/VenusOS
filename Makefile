@@ -7,6 +7,7 @@ LINKER_SCRIPT = kernel/linker.ld
 OBJCOPY       ?= llvm-objcopy
 DISK_IMG     ?= disk.img
 DISK_SIZE    ?= 64M
+WELCOME_APP_ELF = welcome_app/target/$(TARGET_TRIPLE)/release/welcome_app
 
 BOOT_SRCS    = kernel/src/boot/multiboot2_header.S \
                kernel/src/boot/long_mode.S
@@ -23,10 +24,10 @@ ENTRY_OBJS   = $(patsubst kernel/src/arch/x86_64/%.S,$(BUILD_DIR)/arch/%.o,$(ENT
 
 all: iso
 
-build:
+build: $(WELCOME_APP_ELF)
 	CARGO_TARGET_DIR=$(BUILD_DIR) cargo +nightly build --release -Z build-std=core,alloc,compiler_builtins --target $(TARGET_TRIPLE)
 
-err:
+err: $(WELCOME_APP_ELF)
 	CARGO_TARGET_DIR=$(BUILD_DIR) RUSTFLAGS="-A warnings" cargo +nightly build --release -Z build-std=core,alloc,compiler_builtins --target $(TARGET_TRIPLE)
 
 
@@ -85,6 +86,10 @@ debug-gdb: iso $(DISK_IMG)
 $(DISK_IMG):
 	qemu-img create -f raw $(DISK_IMG) $(DISK_SIZE)
 
+$(WELCOME_APP_ELF):
+	cd welcome_app && cargo +nightly build --release
+
 clean:
 	cargo clean
+	cargo clean --manifest-path welcome_app/Cargo.toml
 	rm -rf iso_root VenusOS.iso
