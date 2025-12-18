@@ -1,3 +1,4 @@
+use alloc::vec;
 use alloc::vec::Vec;
 use x86_64::structures::paging::PageSize;
 use x86_64::{
@@ -24,6 +25,11 @@ const PROCESS_CASES: &[TestCase] = &[
         name: "create_user_process_maps_stack",
         description: "successful creation sets up separate address space and stack",
         run: case_create_user_process_maps_stack,
+    },
+    TestCase {
+        name: "create_user_process_from_elf",
+        description: "runtime-built ELF image loads into a process",
+        run: case_create_user_process_from_elf,
     },
     /*TestCase {
         name: "create_user_process_table_full",
@@ -95,6 +101,33 @@ fn case_create_user_process_table_full() -> bool {
     saw_table_full
 }
 
+fn case_create_user_process_from_elf() -> bool {
+    const TEST_ENTRY: u64 = 0x0040_0000;
+    let image = build_runtime_test_elf(TEST_ENTRY);
+    match process::create_user_process_from_elf(&image) {
+        Ok(loaded) => {
+            if loaded.entry_point.as_u64() != TEST_ENTRY {
+                trace_warn!(
+                    "[UTEST][PROC-CRT] entry mismatch (got {:#x}, expected {:#x})",
+                    loaded.entry_point.as_u64(),
+                    TEST_ENTRY
+                );
+                let _ = process::destroy_process(loaded.handle);
+                return false;
+            }
+            cleanup_process(loaded.handle);
+            true
+        }
+        Err(err) => {
+            trace_warn!(
+                "[UTEST][PROC-CRT] create_user_process_from_elf failed: {:?}",
+                err
+            );
+            false
+        }
+    }
+}
+
 fn validate_handle(handle: &ProcessHandle) -> bool {
     let (kernel_frame, _) = Cr3::read();
     let user_space = handle.address_space();
@@ -131,6 +164,58 @@ fn cleanup_handles(handles: &[ProcessHandle]) {
     for handle in handles {
         cleanup_process(*handle);
     }
+}
+
+fn build_runtime_test_elf(entry: u64) -> Vec<u8> {
+    const HEADER_SIZE: usize = 64;
+    const PROGRAM_HEADER_SIZE: usize = 56;
+    const PROGRAM_OFFSET: usize = 0x200;
+    const PAYLOAD: &[u8] = &[0xF4, 0xEB, 0xFE]; // hlt + endless loop (should fault if executed)
+
+    let total_len = PROGRAM_OFFSET + PAYLOAD.len();
+    let mut image = vec![0u8; total_len];
+
+    image[..4].copy_from_slice(b"\x7FELF");
+    image[4] = 2;
+    image[5] = 1;
+    image[6] = 1;
+
+    write_u16(&mut image, 16, 2);
+    write_u16(&mut image, 18, 0x3E);
+    write_u32(&mut image, 20, 1);
+    write_u64(&mut image, 24, entry);
+    write_u64(&mut image, 32, HEADER_SIZE as u64);
+    write_u64(&mut image, 40, 0);
+    write_u32(&mut image, 48, 0);
+    write_u16(&mut image, 52, HEADER_SIZE as u16);
+    write_u16(&mut image, 54, PROGRAM_HEADER_SIZE as u16);
+    write_u16(&mut image, 56, 1);
+
+    let ph = HEADER_SIZE;
+    write_u32(&mut image, ph, 1);
+    write_u32(&mut image, ph + 4, 5); // R + X
+    write_u64(&mut image, ph + 8, PROGRAM_OFFSET as u64);
+    write_u64(&mut image, ph + 16, entry);
+    write_u64(&mut image, ph + 24, entry);
+    write_u64(&mut image, ph + 32, PAYLOAD.len() as u64);
+    write_u64(&mut image, ph + 40, PAYLOAD.len() as u64);
+    write_u64(&mut image, ph + 48, 0x1000);
+
+    image[PROGRAM_OFFSET..PROGRAM_OFFSET + PAYLOAD.len()].copy_from_slice(PAYLOAD);
+
+    image
+}
+
+fn write_u16(buf: &mut [u8], offset: usize, value: u16) {
+    buf[offset..offset + 2].copy_from_slice(&value.to_le_bytes());
+}
+
+fn write_u32(buf: &mut [u8], offset: usize, value: u32) {
+    buf[offset..offset + 4].copy_from_slice(&value.to_le_bytes());
+}
+
+fn write_u64(buf: &mut [u8], offset: usize, value: u64) {
+    buf[offset..offset + 8].copy_from_slice(&value.to_le_bytes());
 }
 
 fn ensure_page_mapped(root: &PageTable, addr: u64) -> Result<(), &'static str> {
