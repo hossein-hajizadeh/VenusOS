@@ -153,6 +153,7 @@ fn print_fs_error(console: &ConsoleClient, err: fs::venusfs::FsError) {
         UnsupportedBlockSize => "unsupported block size",
         NoBlockDevice => "no block device available",
         InvalidPath => "invalid path",
+        InvalidFileSystem => "filesystem not formatted",
     };
     trace_warn!("[FS] error: {:?}", err);
     console.write_line(msg);

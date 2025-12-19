@@ -7,6 +7,13 @@ pub struct DiskBlockDevice;
 pub static DEVICE: DiskBlockDevice = DiskBlockDevice;
 
 impl BlockDevice for DiskBlockDevice {
+    fn init(&self) -> Result<(), BlockError> {
+        if !disk::is_ready() {
+            disk::init();
+        }
+        Ok(())
+    }
+
     fn block_size(&self) -> usize {
         disk::SECTOR_SIZE
     }
