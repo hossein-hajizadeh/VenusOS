@@ -19,7 +19,7 @@ mod syscall;
 static mut IDT: InterruptDescriptorTable = InterruptDescriptorTable::new();
 
 pub use handlers::{
-    apic_error, apic_timer, df, halt_loop, has_err, keyboard_irq, serial_irq, spurious,
+    apic_error, apic_timer, df, halt_loop, has_err, keyboard_irq, mouse_irq, serial_irq, spurious,
 };
 
 pub use handlers_page_fault::pf;
@@ -71,6 +71,7 @@ pub fn init() {
         // Hardware interrupt handlers
         IDT[InterruptIndex::ApicTimer.as_usize()].set_handler_fn(handlers::apic_timer);
         IDT[InterruptIndex::Keyboard.as_usize()].set_handler_fn(handlers::keyboard_irq);
+        IDT[InterruptIndex::Mouse.as_usize()].set_handler_fn(handlers::mouse_irq);
         IDT[InterruptIndex::Serial.as_usize()].set_handler_fn(handlers::serial_irq);
         IDT[InterruptIndex::Spurious.as_usize()].set_handler_fn(handlers::spurious);
 

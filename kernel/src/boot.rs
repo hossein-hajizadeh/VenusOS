@@ -27,6 +27,8 @@ pub fn start_runtime() -> ! {
     drivers::disk::init();
     drivers::disk::self_test();
     fs::venusfs::init();
+    //drivers::mouse::init();
+
     trace_info!("[BOOT] Runtime initialization complete");
 
     interrupts::enable();

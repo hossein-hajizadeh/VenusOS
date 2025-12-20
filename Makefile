@@ -64,6 +64,16 @@ runm0: iso $(DISK_IMG)
 run: iso $(DISK_IMG)
 	qemu-system-x86_64 -cdrom VenusOS.iso -drive format=raw,file=$(DISK_IMG),if=ide -serial stdio -m 512M
 
+runmouse:iso $(DISK_IMG)
+	qemu-system-x86_64 \
+	-machine pc,usb=off \
+	-cdrom VenusOS.iso \
+	-drive format=raw,file=disk.img,if=ide \
+	-serial stdio \
+	-m 512M \
+	-no-reboot
+
+
 debug: iso $(DISK_IMG)
 	qemu-system-x86_64 -cdrom VenusOS.iso -drive format=raw,file=$(DISK_IMG),if=ide \
 	-serial stdio -m 512M -S -s -monitor telnet:127.0.0.1:4444,server,nowait

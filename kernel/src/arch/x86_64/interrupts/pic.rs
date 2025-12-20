@@ -1,5 +1,7 @@
 use core::arch::asm;
 
+use crate::trace_info;
+
 const PIC1_CMD: u16 = 0x20;
 const PIC1_DATA: u16 = 0x21;
 const PIC2_CMD: u16 = 0xA0;
@@ -24,8 +26,17 @@ pub fn init() {
         outb(PIC1_DATA, ICW4_8086);
         outb(PIC2_DATA, ICW4_8086);
 
-        outb(PIC1_DATA, (mask1 & 0xFF) | 0b1111_1101); // enable only IRQ1
-        outb(PIC2_DATA, mask2 | 0xFF);
+        /*outb(PIC1_DATA, (mask1 & 0xFF) | 0b1111_1101); // enable only IRQ1
+        outb(PIC2_DATA, mask2 | 0xFF); */
+
+        // PIC1: enable IRQ1 (keyboard) + IRQ2 (cascade)
+        outb(PIC1_DATA, !((1 << 1) | (1 << 2)));
+        // PIC2: enable IRQ12 (bit 4)
+        outb(PIC2_DATA, !(1 << 4));
+
+        // enable IRQ1 (keyboard) + IRQ12 (mouse)
+        outb(PIC1_DATA, mask1 & !(1 << 1)); // IRQ1
+        outb(PIC2_DATA, mask2 & !(1 << 4)); // IRQ12
     }
 }
 

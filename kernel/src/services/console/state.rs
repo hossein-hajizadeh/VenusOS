@@ -58,6 +58,14 @@ pub(super) fn blink() {
     with_console(|c| c.blink());
 }
 
+pub fn invert_cell(row: usize, col: usize) {
+    with_console(|c| c.invert_cell(row, col));
+}
+
+pub fn restore_cell(row: usize, col: usize) {
+    with_console(|c| c.restore_cell(row, col));
+}
+
 pub(super) fn write_byte(byte: u8) {
     with_console(|c| c.write_byte(byte));
 }
@@ -234,6 +242,37 @@ impl Console {
     fn blink(&mut self) {
         for _ in 0..5_000_000 {
             unsafe { asm!("nop") };
+        }
+    }
+
+    fn invert_cell(&mut self, row: usize, col: usize) {
+        if row >= HEIGHT || col >= WIDTH {
+            return;
+        }
+
+        unsafe {
+            let cell = VGA_BUFFER.add(row * WIDTH + col).read_volatile();
+            let byte = (cell & 0x00FF) as u8;
+            let attr = (cell >> 8) as u8;
+            let blink = attr & 0x80;
+            let fg = attr & 0x0F;
+            let bg = (attr & 0x70) >> 4;
+            let new_attr = blink | (fg << 4) | bg;
+            let new_cell = ((new_attr as u16) << 8) | byte as u16;
+            VGA_BUFFER.add(row * WIDTH + col).write_volatile(new_cell);
+        }
+    }
+
+    fn restore_cell(&mut self, row: usize, col: usize) {
+        if row >= HEIGHT || col >= WIDTH {
+            return;
+        }
+
+        unsafe {
+            let cell = VGA_BUFFER.add(row * WIDTH + col).read_volatile();
+            let byte = (cell & 0x00FF) as u8;
+            let new_cell = ((self.color as u16) << 8) | byte as u16;
+            VGA_BUFFER.add(row * WIDTH + col).write_volatile(new_cell);
         }
     }
 
