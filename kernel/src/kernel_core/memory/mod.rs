@@ -3,8 +3,6 @@ pub mod frames;
 pub mod mem;
 pub mod paging;
 
-pub const FRAME_RANGE_CAP: usize = 32;
-
 const SCRATCH_VIRT_ADDR: u64 = 0x0000_0002_0000_0000;
 
 use core::ptr;

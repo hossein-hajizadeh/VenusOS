@@ -9,7 +9,7 @@ use x86_64::{
 
 use super::mem::{VmError, MAPPER};
 use super::{align_down, frames};
-use frames::SimpleFrameAllocator;
+use frames::BitmapFrameAllocator;
 
 pub fn map_page(virt_addr: u64, flags: PageTableFlags) -> Result<PhysFrame, VmError> {
     ensure_page_aligned(virt_addr)?;
@@ -71,7 +71,7 @@ pub(super) fn ensure_page_aligned(addr: u64) -> Result<(), VmError> {
 
 fn map_internal(
     mapper: &mut OffsetPageTable<'static>,
-    allocator: &mut SimpleFrameAllocator,
+    allocator: &mut BitmapFrameAllocator,
     virt_addr: u64,
     frame: PhysFrame,
     flags: PageTableFlags,
@@ -95,7 +95,7 @@ fn map_internal(
 
 unsafe fn with_mapper<R>(
     root: PhysFrame,
-    f: impl FnOnce(&mut OffsetPageTable<'static>, &mut SimpleFrameAllocator) -> R,
+    f: impl FnOnce(&mut OffsetPageTable<'static>, &mut BitmapFrameAllocator) -> R,
 ) -> R {
     let table = root_table_from_frame(root);
     let mut mapper = OffsetPageTable::new(table, VirtAddr::new(0));

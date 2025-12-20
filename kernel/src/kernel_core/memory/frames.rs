@@ -1,13 +1,19 @@
 use core::ptr;
 use spin::Mutex;
 use x86_64::{
-    structures::paging::{FrameAllocator, PageSize, PhysFrame, Size4KiB},
+    structures::paging::{FrameAllocator, PhysFrame, Size4KiB},
     PhysAddr,
 };
 
 use crate::{bootinfo::BootSummary, trace_warn};
 
-use super::{align_down, align_up, FRAME_RANGE_CAP};
+use super::{align_down, align_up};
+use x86_64::structures::paging::PageSize;
+
+const PAGE_SIZE: u64 = Size4KiB::SIZE;
+const MAX_RAM_BYTES: u64 = 32 * 1024 * 1024 * 1024;
+const MAX_FRAMES: usize = (MAX_RAM_BYTES / PAGE_SIZE) as usize;
+const BITMAP_SIZE: usize = (MAX_FRAMES + 63) / 64;
 
 #[derive(Clone, Copy, Debug)]
 pub struct FrameRangeInfo {
@@ -17,7 +23,7 @@ pub struct FrameRangeInfo {
 
 pub fn bootstrap(summary: &BootSummary, reserved_until: u64) {
     let mut frame_alloc = FRAME_ALLOCATOR.lock();
-    frame_alloc.bootstrap_from(summary, reserved_until);
+    frame_alloc.bootstrap(summary, reserved_until);
 }
 
 pub fn allocate_frame() -> Option<PhysFrame> {
@@ -38,27 +44,49 @@ pub fn zero_frame(frame: PhysFrame) {
     }
 }
 
-pub(super) struct SimpleFrameAllocator {
-    ranges: [FrameRange; FRAME_RANGE_CAP],
-    range_count: usize,
-    current: usize,
+pub fn inspect_ranges<F>(mut visit: F)
+where
+    F: FnMut(FrameRangeInfo),
+{
+    let guard = FRAME_ALLOCATOR.lock();
+    guard.inspect_ranges(&mut visit);
 }
 
-impl SimpleFrameAllocator {
-    pub(super) const fn empty() -> Self {
+pub struct BitmapFrameAllocator {
+    bitmap: &'static mut [u64; BITMAP_SIZE],
+    total_frames: usize,
+    last_hint: usize,
+}
+
+impl BitmapFrameAllocator {
+    pub const fn new(bitmap: &'static mut [u64; BITMAP_SIZE]) -> Self {
         Self {
-            ranges: [FrameRange { start: 0, end: 0 }; FRAME_RANGE_CAP],
-            range_count: 0,
-            current: 0,
+            bitmap,
+            total_frames: 0,
+            last_hint: 0,
         }
     }
 
-    fn bootstrap_from(&mut self, summary: &BootSummary, reserved_until: u64) {
-        self.reset();
-        for region in summary.usable_regions() {
-            self.add_region(region.start, region.len, reserved_until);
+    pub fn bootstrap(&mut self, summary: &BootSummary, reserved_until: u64) {
+        for word in self.bitmap.iter_mut() {
+            *word = u64::MAX;
         }
-        if self.range_count == 0 {
+
+        let mut max_addr = 0;
+        for region in summary.usable_regions() {
+            let start = region.start.max(reserved_until);
+            let end = (region.start + region.len).min(MAX_RAM_BYTES);
+            if start >= end {
+                continue;
+            }
+            self.mark_region_free(start, end);
+            max_addr = max_addr.max(end);
+        }
+
+        self.total_frames = ((max_addr / PAGE_SIZE) as usize).min(MAX_FRAMES);
+        self.last_hint = 0;
+
+        if self.total_frames == 0 {
             trace_warn!(
                 "[MEM] no usable frames beyond reserved region (reserved end: {:#x}); \
                  increase RAM or lower heap placement",
@@ -67,71 +95,148 @@ impl SimpleFrameAllocator {
         }
     }
 
-    fn remaining_frames(&self) -> u64 {
-        let mut total = 0;
-        for range in &self.ranges[..self.range_count] {
-            if range.end > range.start {
-                total += (range.end - range.start) / Size4KiB::SIZE;
-            }
-        }
-        total
-    }
-
-    fn reset(&mut self) {
-        self.range_count = 0;
-        self.current = 0;
-    }
-
-    fn add_region(&mut self, base: u64, len: u64, reserved_until: u64) {
-        let region_end = base.saturating_add(len);
-        if region_end <= reserved_until {
+    fn mark_region_free(&mut self, start: u64, end: u64) {
+        let aligned_start = align_up(start, Size4KiB::SIZE);
+        let aligned_end = align_down(end, Size4KiB::SIZE);
+        if aligned_start >= aligned_end {
             return;
         }
-        let usable_start = base.max(reserved_until);
-        let start = align_up(usable_start, Size4KiB::SIZE);
-        let end = align_down(region_end, Size4KiB::SIZE);
-        if start >= end || self.range_count >= FRAME_RANGE_CAP {
+
+        let mut first = (aligned_start / PAGE_SIZE) as usize;
+        let mut last = (aligned_end / PAGE_SIZE) as usize;
+        if first >= MAX_FRAMES {
             return;
         }
-        self.ranges[self.range_count] = FrameRange { start, end };
-        self.range_count += 1;
-    }
-}
-
-unsafe impl FrameAllocator<Size4KiB> for SimpleFrameAllocator {
-    fn allocate_frame(&mut self) -> Option<PhysFrame> {
-        while self.current < self.range_count {
-            let range = &mut self.ranges[self.current];
-            if range.start >= range.end {
-                self.current += 1;
-                continue;
-            }
-            let addr = range.start;
-            range.start = range.start.saturating_add(Size4KiB::SIZE);
-            return Some(PhysFrame::containing_address(PhysAddr::new(addr)));
+        if last > MAX_FRAMES {
+            last = MAX_FRAMES;
         }
+
+        for frame in first..last {
+            self.clear_bit(frame);
+        }
+    }
+
+    #[inline]
+    fn test_bit(&self, idx: usize) -> bool {
+        (self.bitmap[idx / 64] >> (idx % 64)) & 1 == 1
+    }
+
+    #[inline]
+    fn set_bit(&mut self, idx: usize) {
+        self.bitmap[idx / 64] |= 1 << (idx % 64);
+    }
+
+    #[inline]
+    fn clear_bit(&mut self, idx: usize) {
+        self.bitmap[idx / 64] &= !(1 << (idx % 64));
+    }
+
+    pub fn allocate_frames(&mut self, count: usize) -> Option<PhysFrame> {
+        if count == 0 || self.total_frames == 0 {
+            return None;
+        }
+
+        let mut run = 0;
+        let start_idx = self.last_hint;
+
+        for idx in start_idx..self.total_frames {
+            if !self.test_bit(idx) {
+                run += 1;
+                if run == count {
+                    let first = idx + 1 - count;
+                    for i in first..=idx {
+                        self.set_bit(i);
+                    }
+                    self.last_hint = idx + 1;
+                    return Some(PhysFrame::containing_address(PhysAddr::new(
+                        first as u64 * PAGE_SIZE,
+                    )));
+                }
+            } else {
+                run = 0;
+            }
+        }
+
+        run = 0;
+        for idx in 0..start_idx {
+            if !self.test_bit(idx) {
+                run += 1;
+                if run == count {
+                    let first = idx + 1 - count;
+                    for i in first..=idx {
+                        self.set_bit(i);
+                    }
+                    self.last_hint = idx + 1;
+                    return Some(PhysFrame::containing_address(PhysAddr::new(
+                        first as u64 * PAGE_SIZE,
+                    )));
+                }
+            } else {
+                run = 0;
+            }
+        }
+
         None
     }
-}
 
-#[derive(Clone, Copy)]
-struct FrameRange {
-    start: u64,
-    end: u64,
-}
+    pub fn free_frames(&mut self, start: PhysFrame, count: usize) {
+        let base = (start.start_address().as_u64() / PAGE_SIZE) as usize;
+        for i in 0..count {
+            let idx = base + i;
+            if idx >= self.total_frames {
+                break;
+            }
+            self.clear_bit(idx);
+        }
+        self.last_hint = base;
+    }
 
-pub(super) static FRAME_ALLOCATOR: Mutex<SimpleFrameAllocator> =
-    Mutex::new(SimpleFrameAllocator::empty());
+    pub fn remaining_frames(&self) -> u64 {
+        let mut available = 0;
+        for idx in 0..self.total_frames {
+            if !self.test_bit(idx) {
+                available += 1;
+            }
+        }
+        available
+    }
 
-pub fn inspect_ranges<F>(mut visit: F)
-where
-    F: FnMut(FrameRangeInfo),
-{
-    let guard = FRAME_ALLOCATOR.lock();
-    for range in guard.ranges[..guard.range_count].iter() {
-        visit(FrameRangeInfo {
-            start: range.start,
-            end: range.end,
-        });
+    pub fn inspect_ranges<F>(&self, visit: &mut F)
+    where
+        F: FnMut(FrameRangeInfo),
+    {
+        let mut current_start = None;
+        for idx in 0..self.total_frames {
+            if !self.test_bit(idx) {
+                if current_start.is_none() {
+                    current_start = Some(idx);
+                }
+            } else if let Some(start) = current_start.take() {
+                visit(FrameRangeInfo {
+                    start: start as u64 * PAGE_SIZE,
+                    end: idx as u64 * PAGE_SIZE,
+                });
+            }
+        }
+        if let Some(start) = current_start {
+            visit(FrameRangeInfo {
+                start: start as u64 * PAGE_SIZE,
+                end: self.total_frames as u64 * PAGE_SIZE,
+            });
+        }
+    }
+
+    pub fn free_frame(&mut self, frame: PhysFrame) {
+        self.free_frames(frame, 1);
     }
 }
+
+unsafe impl FrameAllocator<Size4KiB> for BitmapFrameAllocator {
+    fn allocate_frame(&mut self) -> Option<PhysFrame> {
+        self.allocate_frames(1)
+    }
+}
+
+static mut FRAME_BITMAP: [u64; BITMAP_SIZE] = [0; BITMAP_SIZE];
+pub(super) static FRAME_ALLOCATOR: Mutex<BitmapFrameAllocator> =
+    Mutex::new(BitmapFrameAllocator::new(unsafe { &mut FRAME_BITMAP }));
