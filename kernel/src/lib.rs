@@ -25,11 +25,6 @@ mod panic;
 mod runtime_testing;
 mod services;
 
-use kernel_core::memory::bump::BumpAllocator;
-
-#[global_allocator]
-static GLOBAL_ALLOCATOR: BumpAllocator = BumpAllocator::new();
-
 /// Main kernel entry point - delegates to boot module
 #[no_mangle]
 pub extern "C" fn kmain(multiboot_magic: u32, multiboot_info_addr: u64) -> ! {

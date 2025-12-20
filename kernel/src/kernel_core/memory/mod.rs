@@ -1,5 +1,5 @@
-pub mod bump;
 pub mod frames;
+pub mod heap;
 pub mod mem;
 pub mod paging;
 
@@ -19,6 +19,9 @@ pub fn init(summary: &BootSummary) {
         return;
     }
     setup_scratch_page();
+    trace_info!("[MEM] Switching to runtime");
+
+    heap::init_runtime_heap();
     log_boot_summary(summary);
 }
 

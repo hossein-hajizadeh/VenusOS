@@ -8,12 +8,11 @@ use x86_64::{
 
 use crate::bootinfo::BootSummary;
 
-use super::{align_up, bump, frames, paging};
+use super::{align_up, frames, heap, paging};
+use x86_64::structures::paging::PageSize;
 
 pub use frames::{allocate_frame, remaining_frames, zero_frame};
 pub use paging::{map_frame_in_space, map_page, map_to, translate, unmap_page};
-use x86_64::structures::paging::PageSize;
-
 #[derive(Debug)]
 pub enum VmError {
     NotInitialized,
@@ -39,7 +38,7 @@ pub fn init(summary: &BootSummary) {
         return;
     }
 
-    let reserved = kernel_reserved_end().max(bump::heap_end_addr() as u64);
+    let reserved = kernel_reserved_end().max(heap::heap_end_addr() as u64);
     frames::bootstrap(summary, reserved);
 
     let offset = VirtAddr::new(0);
