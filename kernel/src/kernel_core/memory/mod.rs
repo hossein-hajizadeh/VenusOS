@@ -1,3 +1,4 @@
+pub mod dma;
 pub mod frames;
 pub mod heap;
 pub mod mem;
