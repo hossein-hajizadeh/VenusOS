@@ -1,3 +1,4 @@
+use alloc::vec;
 use alloc::{string::ToString, vec::Vec};
 use core::convert::TryInto;
 
@@ -13,11 +14,8 @@ use spin::RwLock;
 const SUPERBLOCK_LBA: u32 = 1;
 const DIR_START_LBA: u32 = 2;
 const DIR_SECTORS: usize = 4;
-const BLOCK_SIZE: usize = 512;
-const DIR_BUFFER_LEN: usize = DIR_SECTORS * BLOCK_SIZE;
 const NAME_LEN: usize = 16;
 const ENTRY_SIZE: usize = 32;
-const DIRECTORY_ENTRIES: usize = (DIR_BUFFER_LEN / ENTRY_SIZE);
 const SIGNATURE: &[u8; 8] = b"VENUSFS\0";
 const VERSION: u32 = 1;
 
@@ -40,11 +38,7 @@ pub fn init() {
     mounted_devices.clear();
     for mount in mounts {
         let mut mounted = FsVolumeContext::new(mount.prefix, mount.device);
-        if mount.device.block_size() != BLOCK_SIZE {
-            mounted_devices.push(mounted);
-            continue;
-        }
-        if mount.device.block_size() == 0 {
+        if mounted.block_size == 0 || mounted.block_size % ENTRY_SIZE != 0 {
             mounted_devices.push(mounted);
             continue;
         }
@@ -95,7 +89,7 @@ pub fn read_file(name: &str, out: &mut Vec<u8>) -> Result<(), FsError> {
         .find_entry(&resolved.relative_path)?;
     out.clear();
     out.reserve(entry.length as usize);
-    let mut sector = [0u8; BLOCK_SIZE];
+    let mut sector = vec![0u8; resolved.mounted.block_size];
     let mut remaining = entry.length as usize;
     for offset in 0..entry.sectors {
         read_block(
@@ -106,7 +100,7 @@ pub fn read_file(name: &str, out: &mut Vec<u8>) -> Result<(), FsError> {
         if remaining == 0 {
             break;
         }
-        let take = remaining.min(BLOCK_SIZE);
+        let take = remaining.min(resolved.mounted.block_size);
         out.extend_from_slice(&sector[..take]);
         remaining -= take;
     }
@@ -127,7 +121,8 @@ pub fn write_file(name: &str, data: &[u8]) -> Result<(), FsError> {
         return Err(FsError::InvalidFileSystem);
     }
 
-    let sectors_needed = ((data.len() + BLOCK_SIZE - 1) / BLOCK_SIZE).max(1) as u32;
+    let block_size = mounted.block_size;
+    let sectors_needed = ((data.len() + block_size - 1) / block_size).max(1) as u32;
 
     let mut entry_idx = mounted.directory.find_entry_index(filename);
     if entry_idx.is_none() {
@@ -137,12 +132,12 @@ pub fn write_file(name: &str, data: &[u8]) -> Result<(), FsError> {
 
     let start_lba = mounted.superblock.next_free_lba;
 
-    let mut sector = [0u8; BLOCK_SIZE];
+    let mut sector = vec![0u8; block_size];
     for i in 0..sectors_needed as usize {
-        let offset = i * BLOCK_SIZE;
+        let offset = i * block_size;
         sector.fill(0);
         if offset < data.len() {
-            let chunk = &data[offset..data.len().min(offset + BLOCK_SIZE)];
+            let chunk = &data[offset..data.len().min(offset + block_size)];
             sector[..chunk.len()].copy_from_slice(chunk);
         }
         write_block(mounted.device, start_lba + i as u32, &sector)?;

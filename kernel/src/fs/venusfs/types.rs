@@ -12,16 +12,19 @@ pub(crate) struct FsVolumeContext {
     pub directory: DirectoryTable,
     pub superblock: Superblock,
     pub is_valid_format: bool,
+    pub block_size: usize,
 }
 
 impl FsVolumeContext {
-    pub(crate) const fn new(prefix: &'static str, device: &'static dyn BlockDevice) -> Self {
+    pub(crate) fn new(prefix: &'static str, device: &'static dyn BlockDevice) -> Self {
+        let block_size = device.block_size();
         Self {
             prefix,
             device,
-            directory: DirectoryTable::empty(),
+            directory: DirectoryTable::new(block_size),
             superblock: Superblock::empty(),
             is_valid_format: false,
+            block_size,
         }
     }
 }
@@ -34,6 +37,7 @@ impl Clone for FsVolumeContext {
             directory: self.directory.clone(),
             superblock: self.superblock,
             is_valid_format: self.is_valid_format,
+            block_size: self.block_size,
         }
     }
 }

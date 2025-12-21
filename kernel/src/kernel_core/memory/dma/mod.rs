@@ -9,7 +9,7 @@ use x86_64::structures::paging::PageSize;
 
 const DMA_VIRT_BASE: u64 = 0xFFFF_9000_0000_0000;
 const DMA_VIRT_LIMIT: u64 = 0xFFFF_9FFF_FFFF_FFFF;
-pub(super) const PAGE_SIZE: usize = Size4KiB::SIZE as usize;
+pub const PAGE_SIZE: usize = Size4KiB::SIZE as usize;
 
 #[derive(Debug)]
 pub struct DmaRegion {
@@ -30,13 +30,17 @@ impl DmaAllocator {
     }
 
     fn alloc(&mut self, frames_count: usize) -> Option<DmaRegion> {
-        let mut frame_alloc = frames::FRAME_ALLOCATOR.lock();
-        let phys_frame = frame_alloc.allocate_frames(frames_count)?;
+        // Allocate physical frames without holding locks during mapping.
+        let phys_frame = {
+            let mut frame_alloc = frames::FRAME_ALLOCATOR.lock();
+            frame_alloc.allocate_frames(frames_count)?
+        };
 
         let phys = phys_frame.start_address();
         let virt_base = self.next_virt;
 
         if virt_base + (frames_count as u64 * PAGE_SIZE as u64) > DMA_VIRT_LIMIT {
+            let mut frame_alloc = frames::FRAME_ALLOCATOR.lock();
             frame_alloc.free_frames(phys_frame, frames_count);
             return None;
         }
@@ -45,12 +49,17 @@ impl DmaAllocator {
             let vaddr = virt_base + (i as u64 * PAGE_SIZE as u64);
             let paddr = phys.as_u64() + (i as u64 * PAGE_SIZE as u64);
 
-            paging::map_to(
+            if paging::map_to(
                 vaddr,
                 paddr,
                 PageTableFlags::WRITABLE | PageTableFlags::NO_EXECUTE | PageTableFlags::PRESENT,
             )
-            .ok()?;
+            .is_err()
+            {
+                let mut frame_alloc = frames::FRAME_ALLOCATOR.lock();
+                frame_alloc.free_frames(phys_frame, frames_count);
+                return None;
+            }
         }
 
         self.next_virt += frames_count as u64 * PAGE_SIZE as u64;

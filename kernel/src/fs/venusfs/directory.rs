@@ -1,33 +1,37 @@
+use alloc::vec;
+use alloc::vec::Vec;
+
 use crate::fs::block_device::BlockDevice;
 
-use super::{
-    DirEntry, FsError, BLOCK_SIZE, DIRECTORY_ENTRIES, DIR_BUFFER_LEN, DIR_SECTORS, DIR_START_LBA,
-    ENTRY_SIZE, NAME_LEN,
-};
+use super::{DirEntry, FsError, DIR_SECTORS, DIR_START_LBA, ENTRY_SIZE, NAME_LEN};
 
 pub(super) struct DirectoryTable {
-    entries: [DirEntry; DIRECTORY_ENTRIES],
+    entries: Vec<DirEntry>,
+    block_size: usize,
     is_loaded: bool,
 }
 
 impl DirectoryTable {
-    pub(super) const fn empty() -> Self {
+    pub(super) fn new(block_size: usize) -> Self {
+        let entry_count = entry_count(block_size);
         Self {
-            entries: [DirEntry::empty(); DIRECTORY_ENTRIES],
+            entries: vec![DirEntry::empty(); entry_count],
+            block_size,
             is_loaded: false,
         }
     }
 
-    pub(super) fn entries(&self) -> &[DirEntry; DIRECTORY_ENTRIES] {
+    pub(super) fn entries(&self) -> &[DirEntry] {
         &self.entries
     }
 
-    pub(super) fn entries_mut(&mut self) -> &mut [DirEntry; DIRECTORY_ENTRIES] {
+    pub(super) fn entries_mut(&mut self) -> &mut [DirEntry] {
         &mut self.entries
     }
 
     pub(super) fn reset(&mut self) {
-        self.entries = [DirEntry::empty(); DIRECTORY_ENTRIES];
+        let entry_count = entry_count(self.block_size);
+        self.entries = vec![DirEntry::empty(); entry_count];
         self.is_loaded = true;
     }
 
@@ -35,18 +39,25 @@ impl DirectoryTable {
         if self.is_loaded {
             return Ok(());
         }
-        let mut buffer = [0u8; DIR_BUFFER_LEN];
+        if self.block_size == 0 || self.block_size % ENTRY_SIZE != 0 {
+            return Err(FsError::UnsupportedBlockSize);
+        }
+        let dir_buffer_len = DIR_SECTORS * self.block_size;
+        let mut buffer = vec![0u8; dir_buffer_len];
         for i in 0..DIR_SECTORS {
-            let mut sector = [0u8; BLOCK_SIZE];
+            let mut sector = vec![0u8; self.block_size];
             device
                 .read_block(DIR_START_LBA + i as u32, &mut sector)
                 .map_err(FsError::from)?;
-            let start = i * BLOCK_SIZE;
-            buffer[start..start + BLOCK_SIZE].copy_from_slice(&sector);
+            let start = i * self.block_size;
+            buffer[start..start + self.block_size].copy_from_slice(&sector);
         }
 
         for (idx, entry) in self.entries_mut().iter_mut().enumerate() {
             let base = idx * ENTRY_SIZE;
+            if base + ENTRY_SIZE > buffer.len() {
+                break;
+            }
             let slice = &buffer[base..base + ENTRY_SIZE];
             entry.name.copy_from_slice(&slice[..NAME_LEN]);
             entry.start_lba = u32::from_le_bytes(slice[NAME_LEN..NAME_LEN + 4].try_into().unwrap());
@@ -62,9 +73,16 @@ impl DirectoryTable {
     }
 
     pub(super) fn flush(&self, device: &dyn BlockDevice) -> Result<(), FsError> {
-        let mut buffer = [0u8; DIR_BUFFER_LEN];
+        if self.block_size == 0 || self.block_size % ENTRY_SIZE != 0 {
+            return Err(FsError::UnsupportedBlockSize);
+        }
+        let dir_buffer_len = DIR_SECTORS * self.block_size;
+        let mut buffer = vec![0u8; dir_buffer_len];
         for (idx, entry) in self.entries().iter().enumerate() {
             let base = idx * ENTRY_SIZE;
+            if base + ENTRY_SIZE > buffer.len() {
+                break;
+            }
             buffer[base..base + NAME_LEN].copy_from_slice(&entry.name);
             buffer[base + NAME_LEN..base + NAME_LEN + 4]
                 .copy_from_slice(&entry.start_lba.to_le_bytes());
@@ -77,8 +95,8 @@ impl DirectoryTable {
         }
 
         for i in 0..DIR_SECTORS {
-            let start = i * BLOCK_SIZE;
-            let sector = &buffer[start..start + BLOCK_SIZE];
+            let start = i * self.block_size;
+            let sector = &buffer[start..start + self.block_size];
             device
                 .write_block(DIR_START_LBA + i as u32, sector)
                 .map_err(FsError::from)?;
@@ -106,8 +124,17 @@ impl DirectoryTable {
 impl Clone for DirectoryTable {
     fn clone(&self) -> Self {
         Self {
-            entries: self.entries,
+            entries: self.entries.clone(),
+            block_size: self.block_size,
             is_loaded: self.is_loaded,
         }
+    }
+}
+
+fn entry_count(block_size: usize) -> usize {
+    if block_size == 0 {
+        0
+    } else {
+        (DIR_SECTORS * block_size) / ENTRY_SIZE
     }
 }
