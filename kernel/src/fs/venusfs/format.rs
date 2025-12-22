@@ -1,6 +1,8 @@
 use alloc::vec;
 use core::convert::TryInto;
 
+use crate::trace_info;
+
 use super::types::{FsError, FsVolumeContext, Superblock};
 use super::{DIR_SECTORS, DIR_START_LBA, SIGNATURE, SUPERBLOCK_LBA, VERSION};
 
@@ -42,6 +44,7 @@ pub(super) fn flush_superblock(mounted: &FsVolumeContext) -> Result<(), FsError>
 }
 
 pub(super) fn format_mounted_device(mounted: &mut FsVolumeContext) -> Result<(), FsError> {
+    trace_info!("[FS] formatting device {}...", mounted.prefix);
     if mounted.block_size == 0 || mounted.block_size % super::ENTRY_SIZE != 0 {
         return Err(FsError::UnsupportedBlockSize);
     }
@@ -55,5 +58,7 @@ pub(super) fn format_mounted_device(mounted: &mut FsVolumeContext) -> Result<(),
     }
     write_superblock_with_signature(mounted)?;
     mounted.directory.flush(mounted.device)?;
+    trace_info!("[FS] formatting device {} Done", mounted.prefix);
+
     Ok(())
 }

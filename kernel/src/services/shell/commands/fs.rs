@@ -5,7 +5,7 @@ use crate::{
     trace_warn,
 };
 use alloc::string::String;
-use alloc::{format, vec::Vec};
+use alloc::{format, vec, vec::Vec};
 use core::str;
 
 /// File system command handler

@@ -8,6 +8,9 @@ use crate::{
 use alloc::format;
 use x86_64::instructions::interrupts;
 
+const ENABLE_DISK_INIT: bool = true;
+const ENABLE_CONSOLE_TRACE_AFTER_INIT: bool = true;
+
 /// Initialize the console service and return a console client
 pub fn init_console() -> ConsoleClient {
     services::init_services().expect("failed to init core services");
@@ -24,8 +27,11 @@ pub fn start_runtime() -> ! {
     scheduler::init();
     drivers::timer::init();
     drivers::pci::init();
-    drivers::disk::init();
-    drivers::disk::self_test();
+    if ENABLE_DISK_INIT {
+        drivers::disk::init();
+        drivers::disk::self_test();
+    }
+    fs::mount::set_disk_mount_enabled(ENABLE_DISK_INIT);
     fs::venusfs::init();
     //drivers::mouse::init();
 
@@ -78,6 +84,9 @@ pub fn boot_kernel(multiboot_magic: u32, multiboot_info_addr: u64) -> ! {
     let _console = init_console();
 
     trace_info!("[BOOT] Console initialized, starting system initialization");
+    if ENABLE_CONSOLE_TRACE_AFTER_INIT {
+        crate::libs::trace::set_console_log_enabled(true);
+    }
     arch::x86_64::init();
     memory::init(&boot_summary);
 

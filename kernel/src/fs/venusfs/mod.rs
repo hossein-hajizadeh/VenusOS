@@ -1,5 +1,4 @@
-use alloc::vec;
-use alloc::{string::ToString, vec::Vec};
+use alloc::{string::ToString, vec, vec::Vec};
 use core::convert::TryInto;
 
 use crate::{

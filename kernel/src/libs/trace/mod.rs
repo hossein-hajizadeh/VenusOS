@@ -7,6 +7,7 @@ use core::{
 };
 
 use crate::drivers::{keyboard, serial};
+use crate::services::console;
 
 /// Timer for timestamps - simple counter based implementation
 static TIMESTAMP_COUNTER: AtomicUsize = AtomicUsize::new(0);
@@ -59,6 +60,7 @@ impl Level {
 
 static LOG_LEVEL: AtomicU8 = AtomicU8::new(Level::Info as u8);
 static LOG_BUFFER: LogBuffer = LogBuffer::new();
+static CONSOLE_LOG_ENABLED: AtomicBool = AtomicBool::new(false);
 
 /// Simple filter structure for log filtering
 struct LogFilter {
@@ -124,6 +126,10 @@ pub fn set_level(level: Level) {
     LOG_LEVEL.store(level as u8, Ordering::Relaxed);
 }
 
+pub fn set_console_log_enabled(enabled: bool) {
+    CONSOLE_LOG_ENABLED.store(enabled, Ordering::Relaxed);
+}
+
 fn enabled(level: Level) -> bool {
     level as u8 <= LOG_LEVEL.load(Ordering::Relaxed)
 }
@@ -136,6 +142,12 @@ pub fn log(level: Level, args: fmt::Arguments<'_>) {
     let mut message = FixedMessage::new();
     let _ = message.write_fmt(args);
     serial_log(level, message.as_str());
+    if CONSOLE_LOG_ENABLED.load(Ordering::Relaxed) {
+        console::write("[");
+        console::write(level.as_str());
+        console::write("] ");
+        console::write_line(message.as_str());
+    }
     LOG_BUFFER.push(level, &message);
 }
 

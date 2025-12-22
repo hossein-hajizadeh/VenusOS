@@ -1,4 +1,5 @@
 use alloc::vec::Vec;
+use core::sync::atomic::{AtomicBool, Ordering};
 use spin::RwLock;
 
 use super::block_device::{self, BlockDevice};
@@ -29,8 +30,16 @@ pub struct MountPoint {
 pub const DEFAULT_MOUNT: &'static str = "/";
 
 pub(super) static MOUNTS: RwLock<Vec<MountPoint>> = RwLock::new(Vec::new());
+static DISK_MOUNT_ENABLED: AtomicBool = AtomicBool::new(true);
+
+pub fn set_disk_mount_enabled(enabled: bool) {
+    DISK_MOUNT_ENABLED.store(enabled, Ordering::Relaxed);
+}
 
 pub fn init() -> Result<(), MountError> {
+    if !DISK_MOUNT_ENABLED.load(Ordering::Relaxed) {
+        return Ok(());
+    }
     let device = block_device::disk::device();
     if let Err(err) = mount(DEFAULT_MOUNT, device) {
         trace_warn!("[FS] failed to register default mount: {:?}", err);

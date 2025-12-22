@@ -12,3 +12,15 @@ pub use state::restore_cell;
 pub fn client() -> Option<ConsoleClient> {
     ConsoleClient::connect().ok()
 }
+
+pub fn write(text: &str) {
+    state::write(text);
+}
+
+pub fn write_line(text: &str) {
+    state::write_line(text);
+}
+
+pub fn writeline(text: &str) {
+    state::writeline(text);
+}
