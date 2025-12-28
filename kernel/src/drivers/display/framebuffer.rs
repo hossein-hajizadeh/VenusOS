@@ -3,10 +3,10 @@ use core::ptr;
 use crate::bootinfo::FramebufferInfo;
 
 const GLYPH_WIDTH: usize = 8;
-const GLYPH_HEIGHT: usize = 8;
+const GLYPH_HEIGHT: usize = 16;
 pub const FB_CELL_W: usize = 8;
-pub const FB_CELL_H: usize = 16;
-const FB_LINE_GAP: usize = 8;
+pub const FB_CELL_H: usize = 14;
+const FB_LINE_GAP: usize = 6;
 
 const FB_FG: u32 = 0x00FF_FFFF;
 const FB_BG: u32 = 0x0000_0000;
@@ -77,7 +77,7 @@ pub fn draw_cell(fb: &Framebuffer, row: usize, col: usize, byte: u8, invert: boo
         return;
     }
 
-    let glyph = glyph_rows(byte);
+    let glyph = glyph_rows_16(byte);
     let draw_h = fb.cell_h.saturating_sub(FB_LINE_GAP).max(1);
     for y in 0..fb.cell_h {
         let gy = if y < draw_h {
@@ -123,12 +123,12 @@ fn put_pixel(fb: &Framebuffer, x: usize, y: usize, color: u32) {
     }
 }
 
-fn glyph_rows(mut ch: u8) -> [u8; 8] {
+fn glyph_rows_16(mut ch: u8) -> [u8; 16] {
     if (b'a'..=b'z').contains(&ch) {
         ch = ch - b'a' + b'A';
     }
 
-    let rows = match ch {
+    let base = match ch {
         b'0' => [0x38, 0x44, 0x4c, 0x54, 0x64, 0x44, 0x38, 0x00],
         b'1' => [0x10, 0x30, 0x10, 0x10, 0x10, 0x10, 0x38, 0x00],
         b'2' => [0x38, 0x44, 0x04, 0x08, 0x10, 0x20, 0x7c, 0x00],
@@ -194,6 +194,10 @@ fn glyph_rows(mut ch: u8) -> [u8; 8] {
         b'|' => [0x10, 0x10, 0x10, 0x10, 0x10, 0x10, 0x10, 0x00],
         _ => [0x38, 0x44, 0x04, 0x08, 0x10, 0x00, 0x10, 0x00],
     };
-
+    let mut rows = [0u8; 16];
+    for (i, row) in base.iter().enumerate() {
+        rows[i * 2] = *row;
+        rows[i * 2 + 1] = *row;
+    }
     rows
 }
