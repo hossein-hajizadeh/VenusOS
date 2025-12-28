@@ -12,6 +12,15 @@ multiboot2_header:
     # checksum
     .long -(0xe85250d6 + 0x0 + (mboot_end - multiboot2_header))
 
+    # framebuffer request tag (type=5)
+    .word 5
+    .word 0
+    .long 20
+    .long 0
+    .long 0
+    .long 0
+
+    .align 8
     # end tag
     .word 0
     .word 0

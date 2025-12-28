@@ -1,0 +1,426 @@
+use core::{
+    arch::asm,
+    hint::spin_loop,
+    sync::atomic::{AtomicBool, AtomicUsize, Ordering},
+};
+
+use crate::drivers::display::{framebuffer, vga_text};
+
+const DEFAULT_WIDTH: usize = 80;
+const DEFAULT_HEIGHT: usize = 25;
+const MAX_WIDTH: usize = 240;
+const MAX_HEIGHT: usize = 200;
+
+const SCROLLBACK_LINES: usize = 2000;
+const ESC_BUF_LEN: usize = 16;
+
+static mut FRAMEBUFFER: Option<framebuffer::Framebuffer> = None;
+static FB_ACTIVE: AtomicBool = AtomicBool::new(false);
+static CONSOLE_WIDTH: AtomicUsize = AtomicUsize::new(DEFAULT_WIDTH);
+static CONSOLE_HEIGHT: AtomicUsize = AtomicUsize::new(DEFAULT_HEIGHT);
+
+pub(super) fn enable_framebuffer(init: framebuffer::FramebufferInit) {
+    set_console_geometry(init.cols, init.rows);
+    unsafe {
+        FRAMEBUFFER = Some(init.fb);
+    }
+    FB_ACTIVE.store(true, Ordering::Release);
+    with_console(|c| c.redraw_live());
+}
+
+pub(super) fn disable_framebuffer() {
+    FB_ACTIVE.store(false, Ordering::Release);
+    unsafe {
+        FRAMEBUFFER = None;
+    }
+    set_console_geometry(DEFAULT_WIDTH, DEFAULT_HEIGHT);
+    with_console(|c| c.redraw_live());
+}
+
+fn framebuffer() -> Option<&'static framebuffer::Framebuffer> {
+    unsafe { FRAMEBUFFER.as_ref() }
+}
+
+fn framebuffer_active() -> bool {
+    FB_ACTIVE.load(Ordering::Acquire)
+}
+
+fn set_console_geometry(cols: usize, rows: usize) {
+    let cols = cols.clamp(1, MAX_WIDTH);
+    let rows = rows.clamp(1, MAX_HEIGHT);
+    CONSOLE_WIDTH.store(cols, Ordering::Relaxed);
+    CONSOLE_HEIGHT.store(rows, Ordering::Relaxed);
+}
+
+fn console_width() -> usize {
+    CONSOLE_WIDTH.load(Ordering::Relaxed)
+}
+
+fn console_height() -> usize {
+    CONSOLE_HEIGHT.load(Ordering::Relaxed)
+}
+
+// LOCKING
+
+pub(super) fn with_console<F, R>(f: F) -> R
+where
+    F: FnOnce(&mut Console) -> R,
+{
+    while LOCK
+        .compare_exchange(false, true, Ordering::Acquire, Ordering::Relaxed)
+        .is_err()
+    {
+        spin_loop();
+    }
+
+    let res = f(unsafe { &mut CONSOLE });
+    LOCK.store(false, Ordering::Release);
+    res
+}
+
+static LOCK: AtomicBool = AtomicBool::new(false);
+static mut CONSOLE: Console = Console::new();
+
+// CONSOLE
+
+pub(super) struct Console {
+    row: usize,
+    col: usize,
+    color: u8,
+
+    current_line: [u8; MAX_WIDTH],
+
+    scrollback: [[u8; MAX_WIDTH]; SCROLLBACK_LINES],
+    scroll_head: usize,
+    scroll_count: usize,
+    scroll_position: usize, // 0 = live mode
+
+    esc_active: bool,
+    esc_buf: [u8; ESC_BUF_LEN],
+    esc_len: usize,
+}
+
+impl Console {
+    const fn new() -> Self {
+        Self {
+            row: 0,
+            col: 0,
+            color: 0x0F,
+
+            current_line: [b' '; MAX_WIDTH],
+
+            scrollback: [[b' '; MAX_WIDTH]; SCROLLBACK_LINES],
+            scroll_head: 0,
+            scroll_count: 0,
+            scroll_position: 0,
+
+            esc_active: false,
+            esc_buf: [0; ESC_BUF_LEN],
+            esc_len: 0,
+        }
+    }
+
+    pub(super) fn clear(&mut self) {
+        for row in 0..console_height() {
+            self.clear_row(row);
+        }
+        self.row = 0;
+        self.col = 0;
+        self.scroll_position = 0;
+    }
+
+    pub(super) fn clear_row(&mut self, row: usize) {
+        let width = console_width();
+        if row >= console_height() {
+            return;
+        }
+        for col in 0..width {
+            self.write_cell(row, col, b' ');
+        }
+    }
+
+    pub(super) fn col(&self) -> usize {
+        self.col
+    }
+
+    pub(super) fn write_str(&mut self, s: &str) {
+        for b in s.bytes() {
+            self.write_byte(b);
+        }
+    }
+
+    pub(super) fn write_str_at(&mut self, row: usize, col: usize, s: &str) {
+        let width = console_width();
+        let height = console_height();
+        for (i, b) in s.bytes().enumerate() {
+            let c = col + i;
+            if row < height && c < width {
+                self.write_cell(row, c, b);
+            }
+        }
+    }
+
+    pub(super) fn write_char_at(&mut self, row: usize, col: usize, ch: char) {
+        if row < console_height() && col < console_width() && ch.is_ascii() {
+            self.write_cell(row, col, ch as u8);
+        }
+    }
+
+    pub(super) fn write_byte(&mut self, byte: u8) {
+        if self.esc_active {
+            if self.process_escape(byte) {
+                self.esc_active = false;
+                self.esc_len = 0;
+            }
+            return;
+        }
+
+        match byte {
+            b'\x1b' => {
+                self.esc_active = true;
+                self.esc_len = 0;
+            }
+            b'\n' => self.newline(),
+            b'\r' => self.col = 0,
+            b'\x08' | 0x7F => self.backspace(),
+            byte if byte.is_ascii() => {
+                self.record_char(byte);
+                self.write_cell(self.row, self.col, byte);
+                self.advance();
+            }
+            _ => {}
+        }
+    }
+
+    pub(super) fn newline(&mut self) {
+        let fb_active = framebuffer_active();
+        let was_scrolled = self.scroll_position != 0;
+        self.commit_line();
+        self.col = 0;
+        self.row += 1;
+
+        let height = console_height();
+        if self.row >= height {
+            if fb_active {
+                if let Some(fb) = framebuffer() {
+                    framebuffer::scroll_up(fb, console_height());
+                }
+                self.row = height - 1;
+            } else {
+                self.row = height - 1;
+            }
+        }
+
+        self.current_line = [b' '; MAX_WIDTH];
+        self.scroll_position = 0;
+        if fb_active {
+            if was_scrolled {
+                self.redraw_live();
+            } else {
+                self.clear_row(self.row);
+            }
+            return;
+        }
+        self.redraw_live();
+    }
+
+    pub(super) fn backspace(&mut self) {
+        if self.col > 0 {
+            self.col -= 1;
+            self.write_cell(self.row, self.col, b' ');
+            self.current_line[self.col] = b' ';
+        }
+    }
+
+    pub(super) fn advance(&mut self) {
+        self.col += 1;
+        if self.col >= console_width() {
+            self.newline();
+        }
+    }
+
+    pub(super) fn write_cell(&self, row: usize, col: usize, byte: u8) {
+        if row >= console_height() || col >= console_width() {
+            return;
+        }
+        if let Some(fb) = framebuffer() {
+            framebuffer::draw_cell(fb, row, col, byte, false);
+        } else {
+            vga_text::write_cell(row, col, byte, self.color);
+        }
+    }
+
+    pub(super) fn cell_byte(&self, row: usize, col: usize) -> u8 {
+        let width = console_width();
+        let height = console_height();
+        if row >= height || col >= width {
+            return b' ';
+        }
+        if row == height - 1 {
+            return self.current_line[col];
+        }
+
+        let history_lines = self.scroll_count.min(height.saturating_sub(1));
+        if row >= history_lines {
+            return b' ';
+        }
+
+        let start = self.scroll_count - history_lines;
+        let oldest = if self.scroll_count < SCROLLBACK_LINES {
+            0
+        } else {
+            (self.scroll_head + SCROLLBACK_LINES - self.scroll_count) % SCROLLBACK_LINES
+        };
+
+        let idx = (oldest + start + row) % SCROLLBACK_LINES;
+        self.scrollback[idx][col]
+    }
+
+    pub(super) fn blink(&mut self) {
+        for _ in 0..5_000_000 {
+            unsafe { asm!("nop") };
+        }
+    }
+
+    pub(super) fn invert_cell(&mut self, row: usize, col: usize) {
+        if row >= console_height() || col >= console_width() {
+            return;
+        }
+
+        if let Some(fb) = framebuffer() {
+            framebuffer::draw_cell(fb, row, col, self.cell_byte(row, col), true);
+        } else {
+            vga_text::invert_cell(row, col);
+        }
+    }
+
+    pub(super) fn restore_cell(&mut self, row: usize, col: usize) {
+        if row >= console_height() || col >= console_width() {
+            return;
+        }
+
+        if let Some(fb) = framebuffer() {
+            framebuffer::draw_cell(fb, row, col, self.cell_byte(row, col), false);
+        } else {
+            vga_text::restore_cell(row, col, self.color);
+        }
+    }
+
+    pub(super) fn record_char(&mut self, byte: u8) {
+        if self.col < console_width() {
+            self.current_line[self.col] = byte;
+        }
+    }
+
+    pub(super) fn commit_line(&mut self) {
+        self.scrollback[self.scroll_head] = self.current_line;
+        self.scroll_head = (self.scroll_head + 1) % SCROLLBACK_LINES;
+        if self.scroll_count < SCROLLBACK_LINES {
+            self.scroll_count += 1;
+        }
+    }
+
+    pub(super) fn scroll_up_page(&mut self) {
+        let height = console_height();
+        if self.scroll_count <= height {
+            return;
+        }
+
+        let max = self.scroll_count - height;
+        self.scroll_position = (self.scroll_position + height).min(max);
+        self.redraw_from_scrollback();
+    }
+
+    pub(super) fn scroll_down_page(&mut self) {
+        if self.scroll_position == 0 {
+            return;
+        }
+
+        self.scroll_position = self.scroll_position.saturating_sub(console_height());
+
+        if self.scroll_position == 0 {
+            self.redraw_live();
+        } else {
+            self.redraw_from_scrollback();
+        }
+    }
+
+    pub(super) fn redraw_live(&mut self) {
+        let width = console_width();
+        let height = console_height();
+        for row in 0..height {
+            self.clear_row(row);
+        }
+
+        let history_lines = self.scroll_count.min(height.saturating_sub(1));
+        let start = self.scroll_count - history_lines;
+
+        let oldest = if self.scroll_count < SCROLLBACK_LINES {
+            0
+        } else {
+            (self.scroll_head + SCROLLBACK_LINES - self.scroll_count) % SCROLLBACK_LINES
+        };
+
+        for i in 0..history_lines {
+            let idx = (oldest + start + i) % SCROLLBACK_LINES;
+            for col in 0..width {
+                self.write_cell(i, col, self.scrollback[idx][col]);
+            }
+        }
+
+        let live_row = height - 1;
+        for col in 0..width {
+            self.write_cell(live_row, col, self.current_line[col]);
+        }
+
+        self.row = live_row;
+    }
+
+    pub(super) fn redraw_from_scrollback(&mut self) {
+        let width = console_width();
+        let height = console_height();
+        for row in 0..height {
+            self.clear_row(row);
+        }
+
+        let end = self.scroll_count.saturating_sub(self.scroll_position);
+        let start = end.saturating_sub(height);
+        let lines = end - start;
+
+        let oldest = if self.scroll_count < SCROLLBACK_LINES {
+            0
+        } else {
+            (self.scroll_head + SCROLLBACK_LINES - self.scroll_count) % SCROLLBACK_LINES
+        };
+
+        self.row = 0;
+        for i in 0..lines {
+            let idx = (oldest + start + i) % SCROLLBACK_LINES;
+            for col in 0..width {
+                self.write_cell(self.row, col, self.scrollback[idx][col]);
+            }
+            self.row += 1;
+        }
+
+        self.col = self
+            .current_line
+            .iter()
+            .position(|&c| c == b' ')
+            .unwrap_or(width);
+    }
+
+    pub(super) fn process_escape(&mut self, byte: u8) -> bool {
+        if self.esc_len < ESC_BUF_LEN {
+            self.esc_buf[self.esc_len] = byte;
+            self.esc_len += 1;
+        }
+        byte.is_ascii_alphabetic()
+    }
+
+    pub(super) fn set_position(&mut self, row: usize, col: usize) {
+        let height = console_height();
+        let width = console_width();
+        self.row = row.min(height - 1);
+        self.col = col.min(width - 1);
+    }
+}

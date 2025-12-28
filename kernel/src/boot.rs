@@ -3,7 +3,7 @@ use crate::{
     kernel_core::{memory, scheduler},
     services,
     services::console::ConsoleClient,
-    trace_info,
+    trace_info, trace_warn,
 };
 use alloc::format;
 use x86_64::instructions::interrupts;
@@ -17,7 +17,7 @@ pub fn init_console() -> ConsoleClient {
     let console = ConsoleClient::connect().expect("console service unavailable");
     console.clear();
     console.blink();
-    console.writeline("Booting VenusOS...");
+    console.writeline("Booting VenusOS V7...");
     console
 }
 
@@ -81,6 +81,9 @@ pub fn boot_kernel(multiboot_magic: u32, multiboot_info_addr: u64) -> ! {
     trace_info!("[BOOT] VenusOS boot sequence started");
 
     let boot_summary = bootinfo::parse(multiboot_magic, multiboot_info_addr);
+    if let Some(info) = boot_summary.framebuffer {
+        services::console::init_framebuffer(info);
+    }
     let _console = init_console();
 
     trace_info!("[BOOT] Console initialized, starting system initialization");

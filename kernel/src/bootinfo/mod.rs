@@ -3,6 +3,7 @@ use core::{mem, slice, str};
 const MULTIBOOT2_MAGIC: u32 = 0x36d7_6289;
 const TAG_END: u32 = 0;
 const TAG_CMDLINE: u32 = 1;
+const TAG_FRAMEBUFFER: u32 = 8;
 const TAG_MEMORY_MAP: u32 = 6;
 const MAX_MEMORY_REGIONS: usize = 32;
 
@@ -28,6 +29,18 @@ struct MemoryMapEntry {
     reserved: u32,
 }
 
+#[repr(C, packed)]
+struct FramebufferTag {
+    header: TagHeader,
+    addr: u64,
+    pitch: u32,
+    width: u32,
+    height: u32,
+    bpp: u8,
+    typ: u8,
+    _reserved: u16,
+}
+
 #[derive(Clone, Copy)]
 pub struct MemoryRegion {
     pub start: u64,
@@ -40,10 +53,21 @@ impl MemoryRegion {
     }
 }
 
+#[derive(Clone, Copy)]
+pub struct FramebufferInfo {
+    pub addr: u64,
+    pub pitch: u32,
+    pub width: u32,
+    pub height: u32,
+    pub bpp: u8,
+    pub typ: u8,
+}
+
 pub struct BootSummary {
     pub magic_valid: bool,
     pub command_line: Option<&'static str>,
     pub usable_memory_bytes: u64,
+    pub framebuffer: Option<FramebufferInfo>,
     memory_regions: [MemoryRegion; MAX_MEMORY_REGIONS],
     memory_region_count: usize,
 }
@@ -54,6 +78,7 @@ impl BootSummary {
             magic_valid: false,
             command_line: None,
             usable_memory_bytes: 0,
+            framebuffer: None,
             memory_regions: [MemoryRegion::empty(); MAX_MEMORY_REGIONS],
             memory_region_count: 0,
         }
@@ -93,6 +118,7 @@ unsafe fn parse_info(base_ptr: *const u8) -> BootSummary {
         magic_valid: true,
         command_line: None,
         usable_memory_bytes: 0,
+        framebuffer: None,
         memory_regions: [MemoryRegion::empty(); MAX_MEMORY_REGIONS],
         memory_region_count: 0,
     };
@@ -108,6 +134,7 @@ unsafe fn parse_info(base_ptr: *const u8) -> BootSummary {
             TAG_CMDLINE => {
                 summary.command_line = parse_cmdline(tag_ptr, header.size as usize);
             }
+            TAG_FRAMEBUFFER => parse_framebuffer(tag_ptr, header.size as usize, &mut summary),
             TAG_MEMORY_MAP => parse_memory_map(tag_ptr, header.size as usize, &mut summary),
             _ => {}
         }
@@ -156,6 +183,22 @@ fn parse_memory_map(tag_ptr: *const u8, size: usize, summary: &mut BootSummary) 
             summary.push_region(entry.addr, entry.len);
         }
     }
+}
+
+fn parse_framebuffer(tag_ptr: *const u8, size: usize, summary: &mut BootSummary) {
+    if size < mem::size_of::<FramebufferTag>() {
+        return;
+    }
+
+    let tag = unsafe { &*(tag_ptr as *const FramebufferTag) };
+    summary.framebuffer = Some(FramebufferInfo {
+        addr: tag.addr,
+        pitch: tag.pitch,
+        width: tag.width,
+        height: tag.height,
+        bpp: tag.bpp,
+        typ: tag.typ,
+    });
 }
 
 const fn align_up(value: usize, align: usize) -> usize {

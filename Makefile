@@ -5,6 +5,8 @@ KERNEL_ELF    = $(BUILD_DIR)/$(TARGET_TRIPLE)/release/kernel.elf
 KERNEL_DEBUG  = $(KERNEL_ELF).debug
 LINKER_SCRIPT = kernel/linker.ld
 OBJCOPY       ?= llvm-objcopy
+GRUB_MKRESCUE ?= grub-mkrescue
+GRUB_MKSTANDALONE ?= grub-mkstandalone
 DISK_IMG     ?= disk.img
 DISK_SIZE    ?= 64M
 WELCOME_APP_ELF = welcome_app/target/$(TARGET_TRIPLE)/release/welcome_app
@@ -55,7 +57,10 @@ iso: build $(KERNEL_ELF)
 	mkdir -p iso_root/boot/grub
 	cp $(KERNEL_ELF) iso_root/boot/kernel.elf
 	cp boot/grub.cfg iso_root/boot/grub/grub.cfg
-	grub-mkrescue -o VenusOS.iso iso_root
+	@command -v $(GRUB_MKSTANDALONE) >/dev/null || (echo "Missing $(GRUB_MKSTANDALONE) for UEFI boot; install grub-efi-amd64 (or equivalent)" && exit 1)
+	mkdir -p iso_root/EFI/BOOT
+	$(GRUB_MKSTANDALONE) -O x86_64-efi -o iso_root/EFI/BOOT/BOOTX64.EFI "boot/grub/grub.cfg=boot/grub/grub.cfg"
+	$(GRUB_MKRESCUE) -o VenusOS.iso iso_root
 
 
 runm0: iso $(DISK_IMG)
