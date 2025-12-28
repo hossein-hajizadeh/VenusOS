@@ -8,6 +8,10 @@ pub(super) fn init_framebuffer(info: FramebufferInfo) {
     }
 }
 
+pub(super) fn init_vga() {
+    console::init_vga();
+}
+
 pub(super) fn disable_framebuffer() {
     console::disable_framebuffer();
 }
@@ -57,6 +61,14 @@ pub(super) fn write_char_at(row: usize, col: usize, ch: char) {
 
 pub(super) fn blink() {
     console::with_console(|c| c.blink());
+}
+
+pub(super) fn show_cursor() {
+    console::with_console(|c| c.show_cursor());
+}
+
+pub(super) fn hide_cursor() {
+    console::with_console(|c| c.hide_cursor());
 }
 
 pub fn invert_cell(row: usize, col: usize) {

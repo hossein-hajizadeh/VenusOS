@@ -58,7 +58,9 @@ fn read_into(buffer: &mut [u8]) -> usize {
     let mut history_cursor: Option<usize> = None;
 
     loop {
+        state::show_cursor();
         let byte = read_char_blocking();
+        state::hide_cursor();
         match byte {
             b'\n' => {
                 state::write_byte(b'\n');

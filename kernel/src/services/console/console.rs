@@ -25,7 +25,11 @@ pub(super) fn enable_framebuffer(init: framebuffer::FramebufferInit) {
         FRAMEBUFFER = Some(init.fb);
     }
     FB_ACTIVE.store(true, Ordering::Release);
-    with_console(|c| c.redraw_live());
+    vga_text::disable_hw_cursor();
+    with_console(|c| {
+        c.hide_cursor();
+        c.redraw_live();
+    });
 }
 
 pub(super) fn disable_framebuffer() {
@@ -34,7 +38,15 @@ pub(super) fn disable_framebuffer() {
         FRAMEBUFFER = None;
     }
     set_console_geometry(DEFAULT_WIDTH, DEFAULT_HEIGHT);
-    with_console(|c| c.redraw_live());
+    vga_text::disable_hw_cursor();
+    with_console(|c| {
+        c.hide_cursor();
+        c.redraw_live();
+    });
+}
+
+pub(super) fn init_vga() {
+    vga_text::disable_hw_cursor();
 }
 
 fn framebuffer() -> Option<&'static framebuffer::Framebuffer> {
@@ -87,6 +99,7 @@ pub(super) struct Console {
     row: usize,
     col: usize,
     color: u8,
+    cursor_visible: bool,
 
     current_line: [u8; MAX_WIDTH],
 
@@ -106,6 +119,7 @@ impl Console {
             row: 0,
             col: 0,
             color: 0x0F,
+            cursor_visible: false,
 
             current_line: [b' '; MAX_WIDTH],
 
@@ -141,6 +155,22 @@ impl Console {
 
     pub(super) fn col(&self) -> usize {
         self.col
+    }
+
+    pub(super) fn show_cursor(&mut self) {
+        if self.cursor_visible {
+            return;
+        }
+        self.invert_cell(self.row, self.col);
+        self.cursor_visible = true;
+    }
+
+    pub(super) fn hide_cursor(&mut self) {
+        if !self.cursor_visible {
+            return;
+        }
+        self.restore_cell(self.row, self.col);
+        self.cursor_visible = false;
     }
 
     pub(super) fn write_str(&mut self, s: &str) {

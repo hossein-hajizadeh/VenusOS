@@ -53,6 +53,7 @@ impl ConsoleOpcode {
 static SERVICE_ID: AtomicU16 = AtomicU16::new(0);
 
 pub fn init() -> ServiceResult<()> {
+    state::init_vga();
     let descriptor = ServiceDescriptor {
         name: SERVICE_NAME,
         handler: handle_console_message,
