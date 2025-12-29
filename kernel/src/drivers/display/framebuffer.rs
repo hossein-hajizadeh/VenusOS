@@ -4,8 +4,8 @@ use crate::bootinfo::FramebufferInfo;
 
 const GLYPH_WIDTH: usize = 8;
 const GLYPH_HEIGHT: usize = 16;
-pub const FB_CELL_W: usize = 8;
-pub const FB_CELL_H: usize = 14;
+pub const FB_CELL_W: usize = 10;
+pub const FB_CELL_H: usize = 18;
 const FB_LINE_GAP: usize = 6;
 
 const FB_FG: u32 = 0x00FF_FFFF;

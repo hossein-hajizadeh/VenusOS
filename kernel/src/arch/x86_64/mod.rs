@@ -27,6 +27,28 @@ pub fn shutdown() -> ! {
     }
 }
 
+pub fn reboot() -> ! {
+    unsafe {
+        // Fast reset via reset control register.
+        Port::<u8>::new(0xCF9).write(0x02);
+        Port::<u8>::new(0xCF9).write(0x06);
+
+        // Fallback: keyboard controller.
+        let mut port64 = Port::<u8>::new(0x64);
+        for _ in 0..10000 {
+            let status = port64.read();
+            if status & 0x02 == 0 {
+                break;
+            }
+        }
+        Port::<u8>::new(0x64).write(0xFE);
+    }
+
+    loop {
+        hlt();
+    }
+}
+
 unsafe fn vmware_poweroff() {
     core::arch::asm!(
         "mov eax, 0x564D5868",

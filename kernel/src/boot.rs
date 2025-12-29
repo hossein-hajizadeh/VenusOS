@@ -3,7 +3,7 @@ use crate::{
     kernel_core::{memory, scheduler},
     services,
     services::console::ConsoleClient,
-    trace_info, trace_warn,
+    trace_info,
 };
 use alloc::format;
 use x86_64::instructions::interrupts;
@@ -17,7 +17,7 @@ pub fn init_console() -> ConsoleClient {
     let console = ConsoleClient::connect().expect("console service unavailable");
     console.clear();
     console.blink();
-    console.writeline("Booting VenusOS V7...");
+    console.writeline("Booting VenusOS V8...");
     console
 }
 
@@ -27,6 +27,7 @@ pub fn start_runtime() -> ! {
     scheduler::init();
     drivers::timer::init();
     drivers::pci::init();
+
     if ENABLE_DISK_INIT {
         drivers::disk::init();
         drivers::disk::self_test();

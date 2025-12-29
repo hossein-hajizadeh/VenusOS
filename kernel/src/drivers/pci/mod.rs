@@ -266,6 +266,10 @@ fn enumerate_devices() -> Vec<PciDevice> {
 
 fn log_pci_devices(devices: &[PciDevice]) {
     for device in devices {
+        if device.vendor_id == 0x15AD && device.device_id == 0x07A0 {
+            // VMware PCI bridges are noisy; skip logging to reduce spam.
+            continue;
+        }
         trace_info!(
             "[PCI] {:02X}:{:02X}.{} vid={:04X} did={:04X} class={:02X} sub={:02X} prog_if={:02X} rev={:02X} header={:02X} irq_line={:02X} irq_pin={:02X}",
             device.address.bus,

@@ -1,6 +1,7 @@
 mod app;
 mod debug;
 mod fs;
+mod rest;
 mod runtime_testing;
 mod system;
 mod test;
@@ -8,6 +9,7 @@ mod test;
 pub use app::WelcomeAppCommand;
 pub use debug::DebugCommand;
 pub use fs::FsCommand;
+pub use rest::RestCommand;
 pub use runtime_testing::RuntimeTestingCommand;
 pub use system::SystemCommand;
 pub use test::TestCommand;
@@ -22,4 +24,5 @@ pub fn init_commands(registry: &mut CommandRegistry) {
     registry.register(TestCommand);
     registry.register(RuntimeTestingCommand);
     registry.register(SystemCommand);
+    registry.register(RestCommand);
 }

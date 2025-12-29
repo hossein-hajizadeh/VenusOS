@@ -1,7 +1,12 @@
 use crate::{
     fs,
-    services::console::ConsoleClient,
-    services::shell::registry::{CommandError, CommandHandler, CommandResult},
+    services::{
+        console::ConsoleClient,
+        shell::{
+            completion::complete_phrases,
+            registry::{CommandError, CommandHandler, CommandResult},
+        },
+    },
     trace_warn,
 };
 use alloc::string::String;
@@ -42,6 +47,18 @@ impl CommandHandler for FsCommand {
                 Ok(())
             }
         }
+    }
+
+    fn complete(&self, line: &str) -> Option<String> {
+        const COMMAND_VARIANTS: &[&str] = &[
+            "fs format",
+            "fs delete",
+            "fs write /disk/a this is a test",
+            "fs ls",
+            "fs cat /disk/a",
+        ];
+
+        complete_phrases(line, COMMAND_VARIANTS)
     }
 }
 
