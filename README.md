@@ -25,7 +25,8 @@ The name is a tribute to my wife, Venus.
   `fib` is read from the CD when it is started
 - PCI enumeration, ATA PIO disk driver, ATAPI CD-ROM driver
 - VenusFS: a small custom filesystem with a mount table
-- Read-only ISO9660 (with Rock Ridge names) for the CD: `cdrom ls`, `cdrom cat`
+- Read-only ISO9660 (with Rock Ridge names) for the CD; one path namespace: `/cdrom/...` is the
+  CD, every other path is the disk (`fs ls /cdrom/apps`, `fs cat /cdrom/readme.txt`)
 - VGA text console and a linear framebuffer console with a bitmap font
 - PS/2 keyboard and mouse (with a cursor on the framebuffer), serial port (COM1)
 - An interactive shell with history and tab completion
@@ -82,11 +83,13 @@ The toolchain is pinned in `rust-toolchain.toml`, because newer nightlies no lon
 The simplest way is to put it on the CD:
 
 1. Add `welcome_app/src/bin/<name>.rs` (copy `fib.rs`).
-2. Add the name to `CDROM_APPS` in the `Makefile`; it is copied to `/apps/<name>.elf` on the ISO.
+2. Add the name to `CDROM_APPS` in the `Makefile`; it is copied to `/apps/<name>.elf` on the ISO,
+   which the kernel sees as `/cdrom/apps/<name>.elf`.
 3. `make iso`, boot, then `app list` and `app run <name>`.
 
-The kernel reads `/apps` from the CD every time `app list` runs and loads the file only when the
-program is started. `app run /some/path.elf` starts any ELF file on the CD.
+The kernel reads `/cdrom/apps` every time `app list` runs and loads the file only when the program
+is started. `app run` takes a name that `app list` shows, or a path to any ELF file:
+`app run /cdrom/apps/fib.elf` (CD) or `app run /fib.elf` (disk).
 
 A program can also be loaded by GRUB as a Multiboot2 module (`MODULE_APPS` in the `Makefile` and a
 `module2 /boot/apps/<name>.elf <name>` line in `boot/grub.cfg`). GRUB puts it in memory next to the

@@ -10,10 +10,10 @@ use core::panic::PanicInfo;
 use syscall::{console, process};
 
 /// Prints the first Fibonacci numbers. This program is not in the kernel and not a GRUB
-/// module: it is a plain file on the CD (/apps/fib.elf) that the kernel reads when started.
+/// module: it is a plain file on the CD (/cdrom/apps/fib.elf) that the kernel reads when started.
 #[export_name = "_start"]
 pub extern "C" fn start() -> ! {
-    let _ = console::write_line("fib: loaded from /apps/fib.elf on the CD");
+    let _ = console::write_line("fib: loaded from /cdrom/apps/fib.elf");
     let (mut a, mut b) = (0u64, 1u64);
     for _ in 0..20 {
         let mut buf = [0u8; 20];

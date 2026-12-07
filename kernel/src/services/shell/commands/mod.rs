@@ -1,5 +1,4 @@
 mod app;
-mod cdrom;
 mod debug;
 mod fs;
 mod rest;
@@ -8,7 +7,6 @@ mod system;
 mod test;
 
 pub use app::{AppCommand, WelcomeAppCommand};
-pub use cdrom::CdromCommand;
 pub use debug::DebugCommand;
 pub use fs::FsCommand;
 pub use rest::RestCommand;
@@ -22,7 +20,6 @@ use crate::services::shell::registry::CommandRegistry;
 pub fn init_commands(registry: &mut CommandRegistry) {
     registry.register(AppCommand);
     registry.register(WelcomeAppCommand);
-    registry.register(CdromCommand);
     registry.register(DebugCommand);
     registry.register(FsCommand);
     registry.register(TestCommand);

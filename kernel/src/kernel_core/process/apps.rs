@@ -4,10 +4,10 @@ use alloc::{borrow::Cow, format, string::String, vec::Vec};
 use spin::Once;
 
 use super::bundled_apps;
-use crate::{bootinfo::BootModule, fs::iso9660, trace_info, trace_warn};
+use crate::{bootinfo::BootModule, fs, trace_info, trace_warn};
 
 /// Folder on the CD that `app list` scans; `<name>.elf` there runs as `app run <name>`.
-pub const CDROM_APP_DIR: &str = "/apps";
+pub const CDROM_APP_DIR: &str = "/cdrom/apps";
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum AppSource {
@@ -15,7 +15,7 @@ pub enum AppSource {
     Builtin,
     /// Loaded by GRUB as a Multiboot2 module, so it can change without rebuilding the kernel.
     BootModule,
-    /// Read from the CD when it is started.
+    /// A file in /cdrom/apps, read from the CD when it is started.
     Cdrom,
 }
 
@@ -92,7 +92,7 @@ pub struct AppInfo {
     pub size: usize,
 }
 
-/// Every program that `app run` can start: built-in, boot modules, then the CD's app folder.
+/// Every program `app run <name>` knows by name: built-in, boot modules and /cdrom/apps.
 pub fn list() -> Vec<AppInfo> {
     let mut apps: Vec<AppInfo> = BUILTIN
         .iter()
@@ -103,7 +103,7 @@ pub fn list() -> Vec<AppInfo> {
             size: app.image.len(),
         })
         .collect();
-    if let Ok(entries) = iso9660::list_dir(CDROM_APP_DIR) {
+    if let Ok(entries) = fs::list_dir(CDROM_APP_DIR) {
         for entry in entries.iter().filter(|e| !e.is_dir) {
             if let Some(name) = entry.name.strip_suffix(".elf") {
                 apps.push(AppInfo {
@@ -119,17 +119,20 @@ pub fn list() -> Vec<AppInfo> {
 
 #[derive(Debug)]
 pub enum AppError {
-    NotFound,
-    Cdrom(iso9660::IsoError),
+    /// Not a known program name, and not a path.
+    UnknownName,
+    File(fs::Error),
 }
 
-/// Get a program's ELF image by name, or by a full CD path such as `/apps/fib.elf`.
-pub fn load(name: &str) -> Result<Cow<'static, [u8]>, AppError> {
-    if name.contains('/') {
-        return iso9660::read_file(name)
+/// Get a program's ELF image. Anything with a `/` is a path (`/cdrom/apps/fib.elf` on the CD,
+/// `/fib.elf` on the disk); otherwise it must be a name that `list` shows.
+pub fn load(name_or_path: &str) -> Result<Cow<'static, [u8]>, AppError> {
+    if name_or_path.contains('/') {
+        return fs::read_file(name_or_path)
             .map(Cow::Owned)
-            .map_err(AppError::Cdrom);
+            .map_err(AppError::File);
     }
+    let name = name_or_path;
     if let Some(app) = BUILTIN
         .iter()
         .chain(module_apps())
@@ -137,9 +140,13 @@ pub fn load(name: &str) -> Result<Cow<'static, [u8]>, AppError> {
     {
         return Ok(Cow::Borrowed(app.image));
     }
-    match iso9660::read_file(&format!("{}/{}.elf", CDROM_APP_DIR, name)) {
-        Ok(image) => Ok(Cow::Owned(image)),
-        Err(iso9660::IsoError::NotFound) => Err(AppError::NotFound),
-        Err(err) => Err(AppError::Cdrom(err)),
+    if list()
+        .iter()
+        .any(|app| app.source == AppSource::Cdrom && app.name == name)
+    {
+        return fs::read_file(&format!("{}/{}.elf", CDROM_APP_DIR, name))
+            .map(Cow::Owned)
+            .map_err(AppError::File);
     }
+    Err(AppError::UnknownName)
 }

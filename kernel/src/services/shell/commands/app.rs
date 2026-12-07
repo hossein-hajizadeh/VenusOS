@@ -30,9 +30,9 @@ impl CommandHandler for AppCommand {
             _ => {
                 console.write_line("Usage:");
                 console.write_line("  app list         - show available programs");
-                console.write_line("  app run <name>   - start a program in user mode");
+                console.write_line("  app run <name>   - start a program shown by app list");
                 console.write_line(
-                    "  app run <path>   - start an ELF file from the CD, e.g. /apps/fib.elf",
+                    "  app run <path>   - run an ELF file: /cdrom/... is the CD, else the disk",
                 );
             }
         }
@@ -83,15 +83,15 @@ fn list(console: &ConsoleClient) {
 fn run(name: &str, console: &ConsoleClient) {
     let image = match apps::load(name) {
         Ok(image) => image,
-        Err(apps::AppError::NotFound) => {
-            console.write_line(&format!("No program named '{}'. Try: app list", name));
+        Err(apps::AppError::UnknownName) => {
+            console.write_line(&format!(
+                "'{}' is not in app list; give a path, e.g. /cdrom/apps/fib.elf",
+                name
+            ));
             return;
         }
-        Err(apps::AppError::Cdrom(err)) => {
-            console.write_line(&format!(
-                "[APP] cannot read {} from the CD: {:?}",
-                name, err
-            ));
+        Err(apps::AppError::File(err)) => {
+            super::fs::print_error(console, name, err);
             return;
         }
     };

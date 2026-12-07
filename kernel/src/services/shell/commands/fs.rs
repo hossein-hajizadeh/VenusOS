@@ -7,13 +7,11 @@ use crate::{
             registry::{CommandHandler, CommandResult},
         },
     },
-    trace_warn,
+    trace_debug,
 };
-use alloc::string::String;
-use alloc::{format, vec::Vec};
-use core::str;
+use alloc::{format, string::String};
 
-/// File system command handler
+/// File commands. Paths under `/cdrom` are on the CD (read-only), all others on the disk.
 pub struct FsCommand;
 
 impl CommandHandler for FsCommand {
@@ -22,156 +20,110 @@ impl CommandHandler for FsCommand {
     }
 
     fn description(&self) -> &'static str {
-        "File system commands: ls, cat, write, delete, format"
+        "File commands: ls, cat, write, delete, format (/cdrom/... is the CD)"
     }
 
     fn execute(&self, args: &[&str], console: &ConsoleClient) -> CommandResult {
-        if args.is_empty() {
-            console.write_line("File system commands:");
-            console.write_line("  fs ls                  - List files");
-            console.write_line("  fs cat <name>          - Display file content");
-            console.write_line("  fs write <name> <text> - Write file");
-            console.write_line("  fs delete <name>       - Delete file");
-            console.write_line("  fs format              - Format file system");
-            return Ok(());
-        }
-
-        match args[0] {
-            "ls" => self.handle_ls_command(args, console),
-            "cat" => self.handle_cat_command(args, console),
-            "write" | "w" => self.handle_write_command(args, console),
-            "delete" => self.handle_delete_command(args, console),
-            "format" => self.handle_format_command(args, console),
+        match args {
+            ["ls"] => ls("/", console),
+            ["ls", path] => ls(path, console),
+            ["cat", path] => cat(path, console),
+            ["write" | "w", path, words @ ..] if !words.is_empty() => {
+                let text: String = words.join(" ");
+                report(
+                    console,
+                    fs::write_file(path, text.as_bytes()),
+                    "File written",
+                );
+            }
+            ["delete", path] => report(console, fs::delete_file(path), "File deleted"),
+            ["format"] => report(
+                console,
+                fs::venusfs::format().map_err(fs::Error::Disk),
+                "Disk formatted",
+            ),
             _ => {
-                console.write_line(&format!("Unknown fs command: {}", args[0]));
-                Ok(())
+                console.write_line("File commands (paths under /cdrom are on the CD):");
+                console.write_line("  fs ls [path]           - list a folder (default: disk root)");
+                console.write_line("  fs cat <path>          - print a text file");
+                console.write_line("  fs write <path> <text> - write a file on the disk");
+                console.write_line("  fs delete <path>       - delete a file on the disk");
+                console.write_line("  fs format              - format the disk");
             }
         }
+        Ok(())
     }
 
     fn complete(&self, line: &str) -> Option<String> {
         const COMMAND_VARIANTS: &[&str] = &[
             "fs format",
             "fs delete",
-            "fs write /disk/a this is a test",
-            "fs ls",
-            "fs cat /disk/a",
+            "fs write a.txt this is a test",
+            "fs ls /cdrom/apps",
+            "fs cat /cdrom/readme.txt",
         ];
 
         complete_phrases(line, COMMAND_VARIANTS)
     }
 }
 
-impl FsCommand {
-    fn handle_ls_command(&self, _args: &[&str], console: &ConsoleClient) -> CommandResult {
-        match fs::venusfs::list_files(|name, size| {
-            let line = format!("{} ({} bytes)", name, size);
-            console.write_line(&line);
-        }) {
-            Ok(()) => Ok(()),
-            Err(err) => {
-                print_fs_error(console, err);
-                Ok(())
-            }
-        }
+fn ls(path: &str, console: &ConsoleClient) {
+    if path == "/" {
+        console.write_line("cdrom/");
     }
-
-    fn handle_cat_command(&self, args: &[&str], console: &ConsoleClient) -> CommandResult {
-        if args.len() != 2 {
-            console.write_line("Usage: fs cat <name>");
-            return Ok(());
-        }
-
-        let name = args[1];
-        let mut data = Vec::new();
-        match fs::venusfs::read_file(name, &mut data) {
-            Ok(()) => {
-                if let Ok(text) = core::str::from_utf8(&data) {
-                    console.write_line(text);
+    match fs::list_dir(path) {
+        Ok(entries) => {
+            for entry in entries {
+                if entry.is_dir {
+                    console.write_line(&format!("{}/", entry.name));
                 } else {
-                    console.write_line("<binary data>");
+                    console.write_line(&format!("{:<24} {} bytes", entry.name, entry.size));
                 }
-                Ok(())
-            }
-            Err(err) => {
-                print_fs_error(console, err);
-                Ok(())
             }
         }
-    }
-
-    fn handle_write_command(&self, args: &[&str], console: &ConsoleClient) -> CommandResult {
-        if args.len() < 3 {
-            console.write_line("Usage: fs write <name> <text>");
-            return Ok(());
-        }
-
-        let name = args[1];
-        let body = args[2];
-        let full_body = if args.len() > 3 {
-            args[2..].join(" ")
-        } else {
-            String::from(body)
-        };
-
-        match fs::venusfs::write_file(name, full_body.as_bytes()) {
-            Ok(()) => {
-                console.write_line("File written successfully");
-                Ok(())
-            }
-            Err(err) => {
-                print_fs_error(console, err);
-                Ok(())
-            }
-        }
-    }
-
-    fn handle_delete_command(&self, args: &[&str], console: &ConsoleClient) -> CommandResult {
-        if args.len() != 2 {
-            console.write_line("Usage: fs delete <name>");
-            return Ok(());
-        }
-
-        let name = args[1];
-        match fs::venusfs::delete_file(name) {
-            Ok(()) => {
-                console.write_line("File deleted successfully");
-                Ok(())
-            }
-            Err(err) => {
-                print_fs_error(console, err);
-                Ok(())
-            }
-        }
-    }
-
-    fn handle_format_command(&self, _args: &[&str], console: &ConsoleClient) -> CommandResult {
-        match fs::venusfs::format() {
-            Ok(()) => {
-                console.write_line("File system formatted successfully");
-                Ok(())
-            }
-            Err(err) => {
-                print_fs_error(console, err);
-                Ok(())
-            }
-        }
+        Err(err) => print_error(console, path, err),
     }
 }
 
-fn print_fs_error(console: &ConsoleClient, err: fs::venusfs::FsError) {
-    use fs::venusfs::FsError::*;
-    let msg = match err {
-        Block(_) => "block device I/O error",
-        NameTooLong => "file name too long",
-        NotFound => "file not found",
-        DirectoryFull => "directory full",
-        NotInitialized => "filesystem not ready",
-        UnsupportedBlockSize => "unsupported block size",
-        NoBlockDevice => "no block device available",
-        InvalidPath => "invalid path",
-        InvalidFileSystem => "filesystem not formatted",
+fn cat(path: &str, console: &ConsoleClient) {
+    match fs::read_file(path) {
+        Ok(data) => match core::str::from_utf8(&data) {
+            Ok(text) => console.write_line(text),
+            Err(_) => console.write_line(&format!("<binary file, {} bytes>", data.len())),
+        },
+        Err(err) => print_error(console, path, err),
+    }
+}
+
+fn report(console: &ConsoleClient, result: Result<(), fs::Error>, done: &str) {
+    match result {
+        Ok(()) => console.write_line(done),
+        Err(err) => print_error(console, "", err),
+    }
+}
+
+pub(super) fn print_error(console: &ConsoleClient, path: &str, err: fs::Error) {
+    use fs::{iso9660::IsoError, venusfs::FsError};
+    let msg = match &err {
+        fs::Error::ReadOnly => "the CD is read-only",
+        fs::Error::Disk(FsError::Block(_)) => "disk I/O error",
+        fs::Error::Disk(FsError::NameTooLong) => "file name too long",
+        fs::Error::Disk(FsError::NotFound) | fs::Error::Cdrom(IsoError::NotFound) => {
+            "file not found"
+        }
+        fs::Error::Disk(FsError::DirectoryFull) => "directory full",
+        fs::Error::Disk(FsError::InvalidFileSystem) => "disk not formatted (fs format)",
+        fs::Error::Disk(FsError::NoBlockDevice) => "no disk",
+        fs::Error::Disk(_) => "invalid path",
+        fs::Error::Cdrom(IsoError::NoDrive) => "no CD drive",
+        fs::Error::Cdrom(IsoError::NotADirectory) => "not a folder",
+        fs::Error::Cdrom(IsoError::IsADirectory) => "is a folder",
+        fs::Error::Cdrom(_) => "cannot read the CD",
     };
-    trace_warn!("[FS] error: {:?}", err);
-    console.write_line(msg);
+    trace_debug!("[FS] {}: {:?}", path, err);
+    if path.is_empty() {
+        console.write_line(msg);
+    } else {
+        console.write_line(&format!("{}: {}", path, msg));
+    }
 }
