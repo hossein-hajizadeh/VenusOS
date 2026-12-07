@@ -12,6 +12,23 @@ pub extern "x86-interrupt" fn pf(stack: InterruptStackFrame, code: PageFaultErro
     let fault_addr = Cr2::read();
     let error_code_bits = code.bits();
 
+    // A user program touched memory it does not have: one line, and only that program ends.
+    if stack.code_segment & 0x3 == 0x3 {
+        trace_error!(
+            "[PAGE_FAULT] user {} at {:#x} (error code {:#x})",
+            if error_code_bits & 0x10 != 0 {
+                "instruction fetch"
+            } else if error_code_bits & 0x2 != 0 {
+                "write"
+            } else {
+                "read"
+            },
+            fault_addr.as_u64(),
+            error_code_bits
+        );
+        handlers::end_user_program(&stack, "Page fault", handlers::EXIT_BAD_MEMORY);
+    }
+
     // Page fault reporting
     trace_error!("[PAGE_FAULT] === DETAILED PAGE FAULT ANALYSIS ===");
     trace_error!("[PAGE_FAULT] Fault Address: {:#x}", fault_addr.as_u64());

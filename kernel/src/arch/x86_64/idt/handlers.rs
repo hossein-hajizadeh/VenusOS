@@ -20,8 +20,35 @@ pub fn halt_loop() -> ! {
     }
 }
 
+/// Exit codes for a program the CPU stopped, as a Linux shell reports them: 128 plus the signal
+/// number Linux would send.
+pub(super) const EXIT_ILLEGAL_INSTRUCTION: i32 = 128 + 4; // SIGILL
+pub(super) const EXIT_BREAKPOINT: i32 = 128 + 5; // SIGTRAP
+pub(super) const EXIT_ARITHMETIC: i32 = 128 + 8; // SIGFPE
+pub(super) const EXIT_BAD_MEMORY: i32 = 128 + 11; // SIGSEGV
+
+/// A fault in a user program ends that program, not the whole system. Returns only when the
+/// fault came from kernel code; the caller then reports it and halts.
+pub(super) fn end_user_program(stack: &InterruptStackFrame, what: &str, exit_code: i32) {
+    if stack.code_segment & 0x3 != 0x3 {
+        return;
+    }
+    trace_error!(
+        "[IDT] {} in user program (PID {:?}) at rip={:#x}, rsp={:#x}; ending it with code {}",
+        what,
+        process::get_current_pid(),
+        stack.instruction_pointer.as_u64(),
+        stack.stack_pointer.as_u64(),
+        exit_code
+    );
+    process::process_exit(exit_code);
+}
+
 /// CPU exception handler for exceptions with error code
 pub extern "x86-interrupt" fn has_err(stack: InterruptStackFrame, code: u64) {
+    // In user mode these are mostly general protection faults: a privileged instruction or a
+    // bad address.
+    end_user_program(&stack, "Protection fault", EXIT_BAD_MEMORY);
     trace_error!("[IDT] CPU exception code={:#x}: {:?}", code, stack);
     log_fault_process_info();
     log_interrupt_context(&stack);

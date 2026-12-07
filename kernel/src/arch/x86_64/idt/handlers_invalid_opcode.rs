@@ -10,10 +10,14 @@ use crate::{
     trace_error,
 };
 
-use super::handlers::{describe_exception_origin, halt_loop, log_interrupt_context};
+use super::handlers::{
+    describe_exception_origin, end_user_program, halt_loop, log_interrupt_context,
+    EXIT_ILLEGAL_INSTRUCTION,
+};
 
 /// Custom invalid opcode handler that logs extended debugging context.
 pub extern "x86-interrupt" fn invalid_opcode(stack: InterruptStackFrame) {
+    end_user_program(&stack, "Invalid instruction", EXIT_ILLEGAL_INSTRUCTION);
     trace_error!("[IDT][INV-OP] === Invalid Opcode Exception ===");
     describe_exception_origin(&stack);
     log_interrupt_context(&stack);
