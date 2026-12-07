@@ -92,6 +92,9 @@ impl RuntimeAllocator {
 
         while let Some(mut blk) = cur {
             let b = blk.as_mut();
+            if b.free {
+                merge_free_neighbours(b);
+            }
             if b.free && b.size >= size {
                 let remaining = b.size - size;
                 let header_size = core::mem::size_of::<BlockHeader>();
@@ -124,6 +127,21 @@ impl RuntimeAllocator {
         let header = (ptr as usize - core::mem::size_of::<BlockHeader>()) as *mut BlockHeader;
         (*header).free = true;
         // coalescing ساده (مرحله اول)
+    }
+}
+
+/// Join the free blocks that directly follow `block` in memory into it. Without this, a big
+/// block that was split once could never be handed out whole again.
+unsafe fn merge_free_neighbours(block: &mut BlockHeader) {
+    let header_size = core::mem::size_of::<BlockHeader>();
+    while let Some(next) = block.next {
+        let next = next.as_ptr();
+        let end = block as *mut BlockHeader as usize + header_size + block.size;
+        if !(*next).free || next as usize != end {
+            break;
+        }
+        block.size += header_size + (*next).size;
+        block.next = (*next).next;
     }
 }
 

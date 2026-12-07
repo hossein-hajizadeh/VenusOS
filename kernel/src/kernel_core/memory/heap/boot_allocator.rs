@@ -2,7 +2,10 @@ use core::alloc::{GlobalAlloc, Layout};
 use core::ptr::null_mut;
 use core::sync::atomic::{AtomicUsize, Ordering};
 
-pub const HEAP_SIZE: usize = 1024 * 1024; // 1 MiB
+/// The kernel heap, a fixed array in .bss (it adds nothing to the kernel file). 16 MiB: a
+/// program is read whole into the heap before it is loaded, and a C++ program with its
+/// libraries is about 2 MiB.
+pub const HEAP_SIZE: usize = 16 * 1024 * 1024;
 
 #[repr(align(4096))]
 struct AlignedHeap([u8; HEAP_SIZE]);
