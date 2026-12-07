@@ -116,7 +116,8 @@ app remove primes
 
 ### A second CD with programs
 
-`make apps-iso` builds `apps.iso` with the programs from `APPS_CD_APPS` (`primes`) in `/apps`.
+`make apps-iso` builds `apps.iso` with the programs from `APPS_CD_APPS` (`primes`, and `calc`, a
+calculator for the four basic operations) in `/apps`.
 `make run-apps-cd` boots VenusOS with it in a second drive. `fs ls` shows each drive with its IDE
 position (`cdrom0/  CD drive on IDE 1:0`), and `app list` collects the `apps` folder of every CD.
 Any CD works, as long as the programs are in a top-level `apps` folder.

@@ -15,7 +15,7 @@ MODULE_APPS  = hello
 # user programs put on the CD in /apps; the kernel reads them when they are started
 CDROM_APPS   = fib notes
 # user programs for the separate apps CD (make apps-iso), to try a second CD drive
-APPS_CD_APPS = primes
+APPS_CD_APPS = primes calc
 
 BOOT_SRCS    = kernel/src/boot/multiboot2_header.S \
                kernel/src/boot/long_mode.S
