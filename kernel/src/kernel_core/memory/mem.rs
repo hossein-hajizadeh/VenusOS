@@ -1,5 +1,5 @@
 use core::sync::atomic::{AtomicBool, Ordering};
-use spin::Mutex;
+use crate::libs::utils::IrqMutex;
 use x86_64::{
     registers::control::Cr3,
     structures::paging::{OffsetPageTable, PageTable, Size4KiB},
@@ -24,7 +24,8 @@ pub enum VmError {
 }
 
 static INITIALIZED: AtomicBool = AtomicBool::new(false);
-pub(super) static MAPPER: Mutex<Option<OffsetPageTable<'static>>> = Mutex::new(None);
+pub(super) static MAPPER: IrqMutex<Option<OffsetPageTable<'static>>> =
+    IrqMutex::new(None);
 
 extern "C" {
     static kernel_end: u8;

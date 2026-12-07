@@ -1,5 +1,5 @@
 use core::sync::atomic::{AtomicU16, Ordering};
-use spin::Mutex;
+use crate::libs::utils::IrqMutex;
 use x86_64::{registers::control::Cr3, VirtAddr};
 
 use crate::trace_info;
@@ -18,8 +18,8 @@ pub use types::{ExitStatus, ProcessError, ProcessId, ProcessInfo, ProcessState};
 const MAX_PROCESSES: usize = 32;
 static NEXT_PID: AtomicU16 = AtomicU16::new(1);
 static KERNEL_PROCESS_ID: AtomicU16 = AtomicU16::new(0);
-static PROCESS_TABLE: Mutex<[Option<ProcessRecord>; MAX_PROCESSES]> =
-    Mutex::new([None; MAX_PROCESSES]);
+static PROCESS_TABLE: IrqMutex<[Option<ProcessRecord>; MAX_PROCESSES]> =
+    IrqMutex::new([None; MAX_PROCESSES]);
 
 #[derive(Clone, Copy)]
 struct ProcessRecord {
@@ -418,7 +418,7 @@ pub fn kill_process(pid: u16) -> Result<(), ProcessError> {
 
 /// Exit codes of the last processes that finished, for `wait`. A short list is enough: the
 /// shell waits for the one program it started.
-static EXIT_CODES: Mutex<[(u16, i32); 8]> = Mutex::new([(0, 0); 8]);
+static EXIT_CODES: IrqMutex<[(u16, i32); 8]> = IrqMutex::new([(0, 0); 8]);
 
 fn remember_exit(id: ProcessId, code: i32) {
     let mut codes = EXIT_CODES.lock();

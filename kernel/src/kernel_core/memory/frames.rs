@@ -1,5 +1,5 @@
 use core::ptr;
-use spin::Mutex;
+use crate::libs::utils::IrqMutex;
 use x86_64::{
     structures::paging::{FrameAllocator, PhysFrame, Size4KiB},
     PhysAddr,
@@ -242,5 +242,5 @@ unsafe impl FrameAllocator<Size4KiB> for BitmapFrameAllocator {
 }
 
 static mut FRAME_BITMAP: [u64; BITMAP_SIZE] = [0; BITMAP_SIZE];
-pub(super) static FRAME_ALLOCATOR: Mutex<BitmapFrameAllocator> =
-    Mutex::new(BitmapFrameAllocator::new(unsafe { &mut FRAME_BITMAP }));
+pub(super) static FRAME_ALLOCATOR: IrqMutex<BitmapFrameAllocator> =
+    IrqMutex::new(BitmapFrameAllocator::new(unsafe { &mut FRAME_BITMAP }));

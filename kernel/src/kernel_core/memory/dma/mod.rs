@@ -1,6 +1,6 @@
 #![allow(dead_code)] // driver/helper API: not every function has a caller yet
 
-use spin::Mutex;
+use crate::libs::utils::IrqMutex;
 use x86_64::{
     structures::paging::{PageTableFlags, PhysFrame, Size4KiB},
     PhysAddr, VirtAddr,
@@ -88,7 +88,7 @@ impl DmaAllocator {
     }
 }
 
-static DMA_ALLOCATOR: Mutex<DmaAllocator> = Mutex::new(DmaAllocator::new());
+static DMA_ALLOCATOR: IrqMutex<DmaAllocator> = IrqMutex::new(DmaAllocator::new());
 
 pub fn dma_alloc(frames: usize) -> Option<DmaRegion> {
     DMA_ALLOCATOR.lock().alloc(frames)

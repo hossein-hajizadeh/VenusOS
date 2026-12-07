@@ -1,6 +1,6 @@
 use core::alloc::Layout;
 use core::ptr::{null_mut, NonNull};
-use spin::Mutex;
+use crate::libs::utils::IrqMutex;
 
 use crate::kernel_core::memory::paging;
 use x86_64::structures::paging::{PageTableFlags, Size4KiB};
@@ -134,4 +134,5 @@ fn align_up(value: usize, align: usize) -> usize {
     (value + align - 1) & !(align - 1)
 }
 
-pub static RUNTIME_ALLOCATOR: Mutex<RuntimeAllocator> = Mutex::new(RuntimeAllocator::new());
+pub static RUNTIME_ALLOCATOR: IrqMutex<RuntimeAllocator> =
+    IrqMutex::new(RuntimeAllocator::new());
