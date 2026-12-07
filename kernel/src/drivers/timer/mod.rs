@@ -15,8 +15,8 @@ use crate::arch::x86_64::{apic::local_apic, interrupts::APIC_TIMER_VECTOR};
 use crate::trace_info;
 
 const TIMER_DIVISOR: u8 = 0x3; // divide by 16
-const TICK_MS: u32 = 10;
-#[allow(dead_code)] // not called yet
+/// The length of one tick. `sleep` and the clocks of the C programs count in these steps.
+pub const TICK_MS: u32 = 10;
 const TICK_PERIOD_NS: u64 = TICK_MS as u64 * 1_000_000;
 /// Used if the measurement fails. It was the fixed value before the timer was measured.
 const FALLBACK_INITIAL_COUNT: u32 = 20_000_000;
@@ -100,12 +100,11 @@ pub fn handle_interrupt() {
     crate::kernel_core::scheduler::preempt();
 }
 
-#[allow(dead_code)] // not called yet
 pub fn ticks() -> u64 {
     TICKS.load(Ordering::Relaxed)
 }
 
-#[allow(dead_code)] // not called yet
+/// Time since the timer started (boot), in steps of one tick.
 pub fn monotonic_time() -> Duration {
     let nanos = ticks().saturating_mul(TICK_PERIOD_NS);
     Duration::from_nanos(nanos)

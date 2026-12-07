@@ -25,6 +25,7 @@ pub fn start_runtime() -> ! {
     drivers::keyboard::init();
     scheduler::init();
     drivers::timer::init();
+    drivers::rtc::init();
     drivers::pci::init();
 
     if ENABLE_DISK_INIT {
