@@ -63,7 +63,7 @@ pub fn read_file(path: &str) -> Result<Vec<u8>, Error> {
     }
 }
 
-/// List a directory. VenusFS has no folders yet, so on the disk only `/` exists.
+/// List a folder on a CD or on the disk.
 pub fn list_dir(path: &str) -> Result<Vec<Entry>, Error> {
     if let Some((drive, cd)) = cdrom_path(path) {
         let entries = iso9660::list_dir(drive, cd).map_err(Error::Cdrom)?;
@@ -76,14 +76,12 @@ pub fn list_dir(path: &str) -> Result<Vec<Entry>, Error> {
             })
             .collect());
     }
-    if path != "/" {
-        return Err(Error::Disk(venusfs::FsError::NotFound));
-    }
+    let folder = path.trim_matches('/');
     let mut entries = Vec::new();
-    venusfs::list_files(|name, size| {
+    venusfs::list_dir(folder, |name, is_dir, size| {
         entries.push(Entry {
             name: String::from(name),
-            is_dir: false,
+            is_dir,
             size,
         })
     })
@@ -103,4 +101,32 @@ pub fn delete_file(path: &str) -> Result<(), Error> {
         return Err(Error::ReadOnly);
     }
     venusfs::delete_file(path).map_err(Error::Disk)
+}
+
+/// True if `path` is a folder (on a disk folder: a name prefix that some file has).
+pub fn is_dir(path: &str) -> bool {
+    list_dir(path).is_ok()
+}
+
+/// Copy a file from anywhere (a CD or the disk) to the disk.
+pub fn copy_file(from: &str, to: &str) -> Result<usize, Error> {
+    let data = read_file(from)?;
+    write_file(to, &data)?;
+    Ok(data.len())
+}
+
+/// Rename or move a file on the disk. A file on a CD cannot be moved, only copied.
+pub fn rename(from: &str, to: &str) -> Result<(), Error> {
+    if cdrom_path(from).is_some() || cdrom_path(to).is_some() {
+        return Err(Error::ReadOnly);
+    }
+    venusfs::rename(from, to).map_err(Error::Disk)
+}
+
+/// The last part of a path: `/cdrom1/apps/primes.elf` -> `primes.elf`.
+pub fn file_name(path: &str) -> &str {
+    path.trim_end_matches('/')
+        .rsplit('/')
+        .next()
+        .unwrap_or(path)
 }

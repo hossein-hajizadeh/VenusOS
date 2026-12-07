@@ -1,6 +1,6 @@
 use core::{
     hint::spin_loop,
-    sync::atomic::{AtomicBool, Ordering},
+    sync::atomic::{AtomicBool, AtomicU32, Ordering},
 };
 
 use crate::{trace_info, trace_warn};
@@ -30,6 +30,7 @@ const STATUS_BSY: u8 = 0x80;
 pub const SECTOR_SIZE: usize = 512;
 
 static DEVICE_READY: AtomicBool = AtomicBool::new(false);
+static TOTAL_SECTORS: AtomicU32 = AtomicU32::new(0);
 
 #[derive(Debug)]
 pub enum DiskError {
@@ -45,6 +46,7 @@ pub enum DiskError {
 pub fn init() {
     match identify_primary() {
         Ok(info) => {
+            TOTAL_SECTORS.store(info.total_sectors, Ordering::Relaxed);
             DEVICE_READY.store(true, Ordering::Release);
             trace_info!(
                 "[DISK] detected ATA device: {} sectors (~{} MiB)",
@@ -56,6 +58,11 @@ pub fn init() {
             trace_warn!("[DISK] no ATA device ready: {:?}", err);
         }
     }
+}
+
+/// Size of the disk in 512-byte sectors, from IDENTIFY (0 if there is no disk).
+pub fn total_sectors() -> u32 {
+    TOTAL_SECTORS.load(Ordering::Relaxed)
 }
 
 pub fn is_ready() -> bool {

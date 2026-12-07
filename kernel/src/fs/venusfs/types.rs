@@ -112,6 +112,8 @@ pub enum FsError {
     NoBlockDevice,
     InvalidPath,
     InvalidFileSystem,
+    AlreadyExists,
+    DiskFull,
 }
 
 impl From<BlockError> for FsError {

@@ -1,4 +1,20 @@
-use alloc::{string::ToString, vec, vec::Vec};
+//! VenusFS: a small filesystem on the IDE disk.
+//!
+//! Layout (512-byte sectors):
+//! - sector 1: superblock ("VENUSFS", version, directory position, high-water mark);
+//! - sectors 2..66: one flat table of 512 entries of 64 bytes: name (48 bytes), first sector,
+//!   sector count, length in bytes, flags;
+//! - after that: file data, each file in one run of consecutive sectors.
+//!
+//! There are no directory objects. A folder is a name prefix: the file "apps/fib.elf" is
+//! listed as "fib.elf" in the folder "apps", and the folder exists while a file is in it.
+
+use alloc::{
+    format,
+    string::{String, ToString},
+    vec,
+    vec::Vec,
+};
 
 use crate::{
     fs::{
@@ -11,11 +27,14 @@ use spin::RwLock;
 
 const SUPERBLOCK_LBA: u32 = 1;
 const DIR_START_LBA: u32 = 2;
-const DIR_SECTORS: usize = 4;
-const NAME_LEN: usize = 16;
-const ENTRY_SIZE: usize = 32;
+const DIR_SECTORS: usize = 64;
+const NAME_LEN: usize = 48;
+const ENTRY_SIZE: usize = 64;
 const SIGNATURE: &[u8; 8] = b"VENUSFS\0";
-const VERSION: u32 = 1;
+/// Version 1 had 16-byte names and 64 entries; such disks have to be formatted again.
+const VERSION: u32 = 2;
+/// First sector after the directory table.
+const DATA_START_LBA: u32 = DIR_START_LBA + DIR_SECTORS as u32;
 
 mod types;
 pub use types::FsError;
@@ -76,6 +95,118 @@ where
     Ok(())
 }
 
+/// List one folder: `""` is the root, `"apps"` the folder apps. Calls `visit(name, is_dir,
+/// size)` once per file and once per sub-folder.
+pub fn list_dir<F>(folder: &str, mut visit: F) -> Result<(), FsError>
+where
+    F: FnMut(&str, bool, u32),
+{
+    let mounts = MOUNTED_DEVICES.read();
+    let mounted = mounts
+        .iter()
+        .find(|entry| entry.prefix == mount::DEFAULT_MOUNT)
+        .ok_or(FsError::NoBlockDevice)?;
+    if !mounted.is_valid_format {
+        return Err(FsError::InvalidFileSystem);
+    }
+    let prefix = if folder.is_empty() {
+        String::new()
+    } else {
+        format!("{}/", folder)
+    };
+    let mut folders: Vec<&str> = Vec::new();
+    let mut found = folder.is_empty();
+    for entry in mounted.directory.entries().iter().filter(|e| e.is_used()) {
+        let Some(rest) = entry
+            .name_str()
+            .and_then(|n| n.strip_prefix(prefix.as_str()))
+        else {
+            continue;
+        };
+        found = true;
+        match rest.split_once('/') {
+            Some((sub, _)) => {
+                if !folders.contains(&sub) {
+                    folders.push(sub);
+                    visit(sub, true, 0);
+                }
+            }
+            None => visit(rest, false, entry.length),
+        }
+    }
+    if found {
+        Ok(())
+    } else {
+        Err(FsError::NotFound)
+    }
+}
+
+/// Give a file a new name, which may put it in another folder. The data does not move.
+pub fn rename(from: &str, to: &str) -> Result<(), FsError> {
+    let from = resolve_path(from)?;
+    let to = resolve_path(to)?;
+    check_name(&to.relative_path)?;
+    let mut mounts = MOUNTED_DEVICES.write();
+    let mounted = mounts
+        .get_mut(from.mounted_index)
+        .ok_or(FsError::NoBlockDevice)?;
+    if !mounted.is_valid_format {
+        return Err(FsError::InvalidFileSystem);
+    }
+    if mounted
+        .directory
+        .find_entry_index(&to.relative_path)
+        .is_some()
+    {
+        return Err(FsError::AlreadyExists);
+    }
+    let idx = mounted
+        .directory
+        .find_entry_index(&from.relative_path)
+        .ok_or(FsError::NotFound)?;
+    mounted.directory.entries_mut()[idx].set_name(&to.relative_path);
+    mounted.directory.flush(mounted.device)?;
+    Ok(())
+}
+
+/// A stored name: not empty, at most NAME_LEN bytes, no empty parts ("a//b", "/a", "a/").
+fn check_name(name: &str) -> Result<(), FsError> {
+    if name.len() > NAME_LEN {
+        return Err(FsError::NameTooLong);
+    }
+    if name.is_empty() || name.split('/').any(|part| part.is_empty()) {
+        return Err(FsError::InvalidPath);
+    }
+    Ok(())
+}
+
+/// Find room for `needed` consecutive sectors: the first gap between files that is big
+/// enough, otherwise after the last file. `skip` is an entry whose space may be reused
+/// because it is about to be overwritten.
+fn allocate(mounted: &FsVolumeContext, needed: u32, skip: Option<usize>) -> Result<u32, FsError> {
+    let mut used: Vec<(u32, u32)> = mounted
+        .directory
+        .entries()
+        .iter()
+        .enumerate()
+        .filter(|(idx, e)| e.is_used() && Some(*idx) != skip)
+        .map(|(_, e)| (e.start_lba, e.sectors))
+        .collect();
+    used.sort_unstable();
+    let mut start = DATA_START_LBA;
+    for (lba, sectors) in used {
+        if lba >= start + needed {
+            break;
+        }
+        start = start.max(lba + sectors);
+    }
+    let end = mounted.device.block_count();
+    if end != 0 && start + needed > end {
+        return Err(FsError::DiskFull);
+    }
+    Ok(start)
+}
+
 pub fn read_file(name: &str, out: &mut Vec<u8>) -> Result<(), FsError> {
     let resolved = resolve_path(name)?;
     if !resolved.mounted.is_valid_format {
@@ -108,9 +239,7 @@ pub fn read_file(name: &str, out: &mut Vec<u8>) -> Result<(), FsError> {
 pub fn write_file(name: &str, data: &[u8]) -> Result<(), FsError> {
     let resolved = resolve_path(name)?;
     let filename = resolved.relative_path.as_str();
-    if filename.is_empty() || filename.len() > NAME_LEN {
-        return Err(FsError::NameTooLong);
-    }
+    check_name(filename)?;
     let mut mounts = MOUNTED_DEVICES.write();
     let mounted = mounts
         .get_mut(resolved.mounted_index)
@@ -122,13 +251,11 @@ pub fn write_file(name: &str, data: &[u8]) -> Result<(), FsError> {
     let block_size = mounted.block_size;
     let sectors_needed = ((data.len() + block_size - 1) / block_size).max(1) as u32;
 
-    let mut entry_idx = mounted.directory.find_entry_index(filename);
-    if entry_idx.is_none() {
-        entry_idx = mounted.directory.find_free_entry();
-    }
-    let idx = entry_idx.ok_or(FsError::DirectoryFull)?;
-
-    let start_lba = mounted.superblock.next_free_lba;
+    let existing = mounted.directory.find_entry_index(filename);
+    let idx = existing
+        .or_else(|| mounted.directory.find_free_entry())
+        .ok_or(FsError::DirectoryFull)?;
+    let start_lba = allocate(mounted, sectors_needed, existing)?;
 
     let mut sector = vec![0u8; block_size];
     for i in 0..sectors_needed as usize {
@@ -149,7 +276,8 @@ pub fn write_file(name: &str, data: &[u8]) -> Result<(), FsError> {
         entry.length = data.len() as u32;
         entry.flags = 1;
     }
-    mounted.superblock.next_free_lba = start_lba + sectors_needed;
+    let end = start_lba + sectors_needed;
+    mounted.superblock.next_free_lba = mounted.superblock.next_free_lba.max(end);
     mounted.directory.flush(mounted.device)?;
     flush_superblock(mounted)?;
     Ok(())

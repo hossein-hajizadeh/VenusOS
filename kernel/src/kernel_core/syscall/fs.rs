@@ -72,5 +72,7 @@ fn map_fs_error(err: fs::venusfs::FsError) -> SyscallError {
         NoBlockDevice => SyscallError::Io,
         InvalidPath => SyscallError::FsNotFound,
         InvalidFileSystem => SyscallError::FsNotInitialized,
+        AlreadyExists => SyscallError::Io,
+        DiskFull => SyscallError::FsDirectoryFull,
     }
 }

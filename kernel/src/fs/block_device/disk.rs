@@ -18,6 +18,10 @@ impl BlockDevice for DiskBlockDevice {
         disk::SECTOR_SIZE
     }
 
+    fn block_count(&self) -> u32 {
+        disk::total_sectors()
+    }
+
     fn read_block(&self, lba: u32, buffer: &mut [u8]) -> Result<(), BlockError> {
         if buffer.len() < disk::SECTOR_SIZE {
             return Err(BlockError::BufferTooSmall);

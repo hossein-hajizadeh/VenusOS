@@ -13,6 +13,8 @@ pub trait BlockDevice: Send + Sync {
         Ok(())
     }
     fn block_size(&self) -> usize;
+    /// Number of blocks on the device.
+    fn block_count(&self) -> u32;
     fn read_block(&self, lba: u32, buffer: &mut [u8]) -> Result<(), BlockError>;
     fn write_block(&self, lba: u32, buffer: &[u8]) -> Result<(), BlockError>;
 }
