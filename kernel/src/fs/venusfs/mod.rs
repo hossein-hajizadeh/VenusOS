@@ -95,6 +95,9 @@ where
     Ok(())
 }
 
+/// The name of the empty file that keeps an empty folder (see `fs::make_dir`).
+pub const FOLDER_MARKER: &str = ".";
+
 /// List one folder: `""` is the root, `"apps"` the folder apps. Calls `visit(name, is_dir,
 /// size)` once per file and once per sub-folder.
 pub fn list_dir<F>(folder: &str, mut visit: F) -> Result<(), FsError>
@@ -131,6 +134,7 @@ where
                     visit(sub, true, 0);
                 }
             }
+            None if rest == FOLDER_MARKER => {} // only keeps an empty folder
             None => visit(rest, false, entry.length),
         }
     }

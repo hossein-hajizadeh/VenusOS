@@ -19,6 +19,8 @@ pub enum Error {
     Cdrom(iso9660::IsoError),
     /// The CD cannot be written.
     ReadOnly,
+    /// A folder that still has something in it cannot be removed.
+    NotEmpty,
 }
 
 /// One entry of a directory listing.
@@ -105,7 +107,42 @@ pub fn delete_file(path: &str) -> Result<(), Error> {
 
 /// True if `path` is a folder (on a disk folder: a name prefix that some file has).
 pub fn is_dir(path: &str) -> bool {
-    list_dir(path).is_ok()
+    path == "/" || list_dir(path).is_ok()
+}
+
+/// Make an empty folder on the disk.
+///
+/// VenusFS has no folder entries: a folder is the shared beginning of file names (`notes/a.txt`
+/// is in the folder `notes`), so a folder exists as long as a file is in it. An empty folder
+/// is kept by an empty file named `.` in it (`notes/.`), which listings leave out.
+pub fn make_dir(path: &str) -> Result<(), Error> {
+    if cdrom_path(path).is_some() {
+        return Err(Error::ReadOnly);
+    }
+    let path = path.trim_end_matches('/');
+    if is_dir(path) || read_file(path).is_ok() {
+        return Err(Error::Disk(venusfs::FsError::AlreadyExists));
+    }
+    let parent = &path[..path.rfind('/').unwrap_or(0)];
+    if !parent.is_empty() && !is_dir(parent) {
+        return Err(Error::Disk(venusfs::FsError::NotFound));
+    }
+    write_file(&format!("{}/{}", path, venusfs::FOLDER_MARKER), &[])
+}
+
+/// Remove an empty folder from the disk.
+pub fn remove_dir(path: &str) -> Result<(), Error> {
+    if cdrom_path(path).is_some() {
+        return Err(Error::ReadOnly);
+    }
+    let path = path.trim_end_matches('/');
+    if path.is_empty() {
+        return Err(Error::NotEmpty); // the root stays
+    }
+    if !list_dir(path)?.is_empty() {
+        return Err(Error::NotEmpty);
+    }
+    delete_file(&format!("{}/{}", path, venusfs::FOLDER_MARKER))
 }
 
 /// Copy a file from anywhere (a CD or the disk) to the disk.

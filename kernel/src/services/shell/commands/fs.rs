@@ -20,7 +20,7 @@ impl CommandHandler for FsCommand {
     }
 
     fn description(&self) -> &'static str {
-        "File commands: ls, cat, write, copy, move, rename, delete, format"
+        "File commands: ls, cat, write, copy, move, rename, delete, mkdir, rmdir, format"
     }
 
     fn execute(&self, args: &[&str], console: &ConsoleClient) -> CommandResult {
@@ -37,6 +37,8 @@ impl CommandHandler for FsCommand {
                 );
             }
             ["delete" | "rm", path] => report(console, fs::delete_file(path), "File deleted"),
+            ["mkdir", path] => report(console, fs::make_dir(path), "Folder made"),
+            ["rmdir", path] => report(console, fs::remove_dir(path), "Folder removed"),
             ["copy" | "cp", from, to] => copy(from, to, console),
             ["move" | "mv" | "cut", from, to] => {
                 let to = target_path(from, to);
@@ -63,6 +65,8 @@ impl CommandHandler for FsCommand {
                 console.write_line("  fs cat <path>          - print a text file");
                 console.write_line("  fs write <path> <text> - write a file on the disk");
                 console.write_line("  fs delete <path>       - delete a file on the disk");
+                console.write_line("  fs mkdir <path>        - make an empty folder on the disk");
+                console.write_line("  fs rmdir <path>        - remove an empty folder");
                 console.write_line(
                     "  fs copy <from> <to>    - copy a file to the disk (also from a CD)",
                 );
@@ -81,6 +85,8 @@ impl CommandHandler for FsCommand {
         const COMMAND_VARIANTS: &[&str] = &[
             "fs format",
             "fs delete",
+            "fs mkdir",
+            "fs rmdir",
             "fs copy /cdrom/apps/fib.elf /apps/",
             "fs move",
             "fs rename",
@@ -166,6 +172,7 @@ pub(super) fn print_error(console: &ConsoleClient, path: &str, err: fs::Error) {
     use fs::{iso9660::IsoError, venusfs::FsError};
     let msg = match &err {
         fs::Error::ReadOnly => "the CD is read-only",
+        fs::Error::NotEmpty => "the folder is not empty",
         fs::Error::Disk(FsError::Block(_)) => "disk I/O error",
         fs::Error::Disk(FsError::NameTooLong) => "file name too long",
         fs::Error::Disk(FsError::NotFound) | fs::Error::Cdrom(IsoError::NotFound) => {
