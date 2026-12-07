@@ -12,7 +12,9 @@ pub mod types;
 pub mod user_processes_test;
 
 use crate::kernel_core::scheduler::{self, TaskId};
-pub use address_space::{AddressSpace, DEFAULT_USER_STACK_SIZE, DEFAULT_USER_STACK_TOP};
+pub use address_space::{
+    AddressSpace, DEFAULT_USER_STACK_SIZE, DEFAULT_USER_STACK_TOP, USER_VIRT_BASE,
+};
 pub use types::{ExitStatus, ProcessError, ProcessId, ProcessInfo, ProcessState};
 
 const MAX_PROCESSES: usize = 32;

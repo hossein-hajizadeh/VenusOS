@@ -2,6 +2,14 @@
 //!
 //! Provides a very small 64-bit little-endian ELF parser that can map
 //! loadable segments directly into a user [`AddressSpace`].
+//!
+//! Two kinds of programs are loaded:
+//! - `ET_EXEC`, a fixed-address executable (the Rust programs, linked at 0x8000400000). Its
+//!   segments go exactly where the file says.
+//! - `ET_DYN`, a position-independent executable (the C programs, built with
+//!   `musl-gcc -static-pie`). Its addresses start at 0, so the loader adds [`PIE_LOAD_BASE`].
+//!   The program fixes its own pointers at startup (musl's `rcrt1`), the kernel applies no
+//!   relocations.
 
 use core::ptr;
 
@@ -11,9 +19,19 @@ use x86_64::{
 };
 
 use crate::{
-    kernel_core::{memory::mem, process::AddressSpace},
+    kernel_core::{
+        memory::mem,
+        process::{AddressSpace, DEFAULT_USER_STACK_SIZE, DEFAULT_USER_STACK_TOP, USER_VIRT_BASE},
+    },
     trace_info,
 };
+
+/// Where a position-independent program is placed: the same address the Rust programs are
+/// linked at, 4 MiB into user space.
+pub const PIE_LOAD_BASE: u64 = USER_VIRT_BASE + 0x40_0000;
+
+/// Segments must stay inside user space and below the user stack.
+const USER_LOAD_END: u64 = DEFAULT_USER_STACK_TOP - DEFAULT_USER_STACK_SIZE;
 
 /// Result of loading an ELF image.
 pub struct ElfLoadResult {
@@ -35,6 +53,8 @@ pub enum ElfLoadError {
     Truncated,
     AddressOverflow,
     InvalidSegment,
+    /// A segment would land outside user space (in the kernel half, or on the stack).
+    OutsideUserSpace,
     FrameExhausted,
     MapFailed,
 }
@@ -60,22 +80,37 @@ use x86_64::structures::paging::PageSize;
 pub fn load_elf_image(space: &AddressSpace, image: &[u8]) -> Result<ElfLoadResult, ElfLoadError> {
     trace_info!("[ELF] loading image ({} bytes)", image.len());
     let header = ElfHeader::parse(image)?;
+    let base = if header.elf_type == ELF_TYPE_DYN {
+        PIE_LOAD_BASE
+    } else {
+        0
+    };
+    let entry = header
+        .entry
+        .checked_add(base)
+        .ok_or(ElfLoadError::AddressOverflow)?;
     trace_info!(
-        "[ELF] entry {:#x}, {} program headers",
-        header.entry,
+        "[ELF] {} at base {:#x}, entry {:#x}, {} program headers",
+        if base == 0 { "fixed-address" } else { "position-independent" },
+        base,
+        entry,
         header.program_header_count
     );
 
     for header_result in header.program_headers(image)? {
-        let ph = header_result?;
+        let mut ph = header_result?;
         if ph.kind != PT_LOAD {
             continue;
         }
+        ph.virt_addr = ph
+            .virt_addr
+            .checked_add(base)
+            .ok_or(ElfLoadError::AddressOverflow)?;
         map_segment(space, image, &ph)?;
     }
 
     Ok(ElfLoadResult {
-        entry: VirtAddr::new(header.entry),
+        entry: VirtAddr::new(entry),
     })
 }
 
@@ -109,6 +144,9 @@ fn map_segment(
             .ok_or(ElfLoadError::AddressOverflow)?,
         PAGE_SIZE,
     );
+    if start < USER_VIRT_BASE || end > USER_LOAD_END {
+        return Err(ElfLoadError::OutsideUserSpace);
+    }
     let file_limit = header
         .virt_addr
         .checked_add(header.file_size)
@@ -177,7 +215,6 @@ struct ElfHeader {
     program_header_offset: u64,
     program_header_entry_size: u16,
     program_header_count: u16,
-    #[allow(dead_code)] // kept for debugging
     elf_type: u16,
     #[allow(dead_code)] // kept for debugging
     machine: u16,

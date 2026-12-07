@@ -16,6 +16,13 @@ MODULE_APPS  = hello
 CDROM_APPS   = fib notes
 # user programs for the separate apps CD (make apps-iso), to try a second CD drive
 APPS_CD_APPS = primes calc
+# C programs (c_apps/<name>.c), built with musl libc and also put on the apps CD. They are
+# position-independent (-static-pie): the kernel places them at 0x8000400000, and musl's
+# startup code fixes up its own pointers. They talk to the kernel through Linux system calls.
+C_APPS       = c_hello
+MUSL_CC     ?= musl-gcc
+C_APP_FLAGS  = -static-pie -O2 -Wall -s
+C_APP_ELFS   = $(patsubst %,$(BUILD_DIR)/c_apps/%,$(C_APPS))
 
 BOOT_SRCS    = kernel/src/boot/multiboot2_header.S \
                kernel/src/boot/long_mode.S
@@ -81,9 +88,10 @@ run: iso $(DISK_IMG)
 	qemu-system-x86_64 -cdrom VenusOS.iso -drive format=raw,file=$(DISK_IMG),if=ide -serial stdio -m 512M
 
 # A second CD with only programs in /apps; inside VenusOS it shows up as /cdrom1.
-apps-iso: build
+apps-iso: build $(C_APP_ELFS)
 	rm -rf apps_root && mkdir -p apps_root/apps
 	for app in $(APPS_CD_APPS); do cp welcome_app/target/$(TARGET_TRIPLE)/release/$$app apps_root/apps/$$app.elf; done
+	for app in $(C_APPS); do cp $(BUILD_DIR)/c_apps/$$app apps_root/apps/$$app.elf; done
 	xorriso -as mkisofs -R -V VENUS_APPS -o apps.iso apps_root
 
 # Boot with the apps CD in a second drive (IDE 0:1)
@@ -121,6 +129,13 @@ debug-gdb: iso $(DISK_IMG)
 
 $(DISK_IMG):
 	qemu-img create -f raw $(DISK_IMG) $(DISK_SIZE)
+
+$(BUILD_DIR)/c_apps/%: c_apps/%.c
+	@command -v $(MUSL_CC) >/dev/null || (echo "Missing $(MUSL_CC) for the C programs; install musl-tools" && exit 1)
+	mkdir -p $(dir $@)
+	$(MUSL_CC) $(C_APP_FLAGS) -o $@ $<
+
+c-apps: $(C_APP_ELFS)
 
 $(WELCOME_APP_ELF): $(wildcard welcome_app/src/*.rs welcome_app/src/*/*.rs)
 	cd welcome_app && cargo build --release
