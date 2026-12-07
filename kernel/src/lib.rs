@@ -12,8 +12,6 @@
 
 extern crate alloc;
 
-// #[path = "../../apps/mod.rs"]
-// mod apps;
 mod arch;
 mod boot;
 mod bootinfo;

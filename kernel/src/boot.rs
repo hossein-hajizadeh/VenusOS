@@ -43,8 +43,6 @@ pub fn start_runtime() -> ! {
 
     scheduler::spawn(services::shell::start).expect("failed to create shell thread");
     scheduler::spawn(services::status::status_thread).expect("failed to create status thread");
-    //services::shell::execute_command("system help");
-    // services::shell::execute_command("utest process_address_space");
     scheduler::start();
 }
 
