@@ -5,6 +5,7 @@ use x86_64::{registers::control::Cr3, VirtAddr};
 use crate::trace_info;
 
 pub mod address_space;
+pub mod apps;
 pub mod bundled_apps;
 pub mod elf;
 pub mod types;

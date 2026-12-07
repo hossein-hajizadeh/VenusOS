@@ -6,7 +6,7 @@ mod runtime_testing;
 mod system;
 mod test;
 
-pub use app::WelcomeAppCommand;
+pub use app::{AppCommand, WelcomeAppCommand};
 pub use debug::DebugCommand;
 pub use fs::FsCommand;
 pub use rest::RestCommand;
@@ -18,6 +18,7 @@ use crate::services::shell::registry::CommandRegistry;
 
 /// Initialize and register all shell commands
 pub fn init_commands(registry: &mut CommandRegistry) {
+    registry.register(AppCommand);
     registry.register(WelcomeAppCommand);
     registry.register(DebugCommand);
     registry.register(FsCommand);
