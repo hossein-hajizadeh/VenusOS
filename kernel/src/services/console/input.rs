@@ -42,6 +42,7 @@ pub fn register_completion(handler: CompletionHandler) {
     completion::register(handler);
 }
 
+#[allow(dead_code)] // not called yet
 pub fn clear_completion() {
     completion::clear();
 }
@@ -280,6 +281,7 @@ mod completion {
         *HANDLER.lock() = Some(handler);
     }
 
+    #[allow(dead_code)] // not called yet
     pub fn clear() {
         *HANDLER.lock() = None;
     }

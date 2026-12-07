@@ -35,6 +35,7 @@ static DEVICE_READY: AtomicBool = AtomicBool::new(false);
 pub enum DiskError {
     NoDevice,
     NotInitialized,
+    #[allow(dead_code)] // error variant kept for completeness
     Busy,
     Timeout,
     DeviceFault,

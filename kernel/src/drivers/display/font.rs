@@ -32,7 +32,11 @@ const FIRST: u8 = 0x20;
 const LAST: u8 = 0x7e;
 
 pub fn glyph(ch: u8) -> &'static [u8; GLYPH_HEIGHT] {
-    let ch = if (FIRST..=LAST).contains(&ch) { ch } else { b'?' };
+    let ch = if (FIRST..=LAST).contains(&ch) {
+        ch
+    } else {
+        b'?'
+    };
     &FONT[(ch - FIRST) as usize]
 }
 

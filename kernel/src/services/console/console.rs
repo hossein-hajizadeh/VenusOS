@@ -32,6 +32,7 @@ pub(super) fn enable_framebuffer(init: framebuffer::FramebufferInit) {
     });
 }
 
+#[allow(dead_code)] // not called yet
 pub(super) fn disable_framebuffer() {
     FB_ACTIVE.store(false, Ordering::Release);
     unsafe {

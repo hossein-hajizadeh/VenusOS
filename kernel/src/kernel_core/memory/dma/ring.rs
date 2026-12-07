@@ -1,3 +1,5 @@
+#![allow(dead_code)] // driver/helper API: not every function has a caller yet
+
 use x86_64::{PhysAddr, VirtAddr};
 
 use crate::kernel_core::memory::dma::{dma_alloc, dma_free, DmaRegion, PAGE_SIZE};

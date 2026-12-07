@@ -1,6 +1,5 @@
 use core::arch::asm;
 
-
 const PIC1_CMD: u16 = 0x20;
 const PIC1_DATA: u16 = 0x21;
 const PIC2_CMD: u16 = 0xA0;
@@ -9,6 +8,7 @@ const PIC2_DATA: u16 = 0xA1;
 const ICW1_INIT: u8 = 0x10;
 const ICW1_ICW4: u8 = 0x01;
 const ICW4_8086: u8 = 0x01;
+#[allow(dead_code)] // not called yet
 const PIC_EOI: u8 = 0x20;
 
 pub fn init() {
@@ -46,6 +46,7 @@ pub fn disable() {
     }
 }
 
+#[allow(dead_code)] // not called yet
 pub fn notify_end_of_interrupt(irq: u8) {
     unsafe {
         if irq >= 8 {

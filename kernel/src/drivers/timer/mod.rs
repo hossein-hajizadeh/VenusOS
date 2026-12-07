@@ -7,6 +7,7 @@ use crate::arch::x86_64::{apic::local_apic, interrupts::APIC_TIMER_VECTOR};
 
 const TIMER_DIVISOR: u8 = 0x3; // تقسیم بر 16
 const DEFAULT_INITIAL_COUNT: u32 = 20_000_000;
+#[allow(dead_code)] // not called yet
 const TICK_PERIOD_NS: u64 = 1_000_000; // تقریبی 1 میلی‌ثانیه
 
 static TICKS: AtomicU64 = AtomicU64::new(0);
@@ -27,10 +28,12 @@ pub fn handle_interrupt() {
     crate::kernel_core::scheduler::preempt();
 }
 
+#[allow(dead_code)] // not called yet
 pub fn ticks() -> u64 {
     TICKS.load(Ordering::Relaxed)
 }
 
+#[allow(dead_code)] // not called yet
 pub fn monotonic_time() -> Duration {
     let nanos = ticks().saturating_mul(TICK_PERIOD_NS);
     Duration::from_nanos(nanos)

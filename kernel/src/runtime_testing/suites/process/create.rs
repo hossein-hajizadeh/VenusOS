@@ -66,6 +66,7 @@ fn case_create_user_process_maps_stack() -> bool {
     result
 }
 
+#[allow(dead_code)] // not called yet
 fn case_create_user_process_table_full() -> bool {
     log_remaining("before create_user_process_table_full");
     let mut handles: Vec<ProcessHandle> = Vec::new();
@@ -161,6 +162,7 @@ fn cleanup_process(handle: ProcessHandle) {
     let _ = process::destroy_process(handle);
 }
 
+#[allow(dead_code)] // not called yet
 fn cleanup_handles(handles: &[ProcessHandle]) {
     for handle in handles {
         cleanup_process(*handle);

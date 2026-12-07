@@ -45,6 +45,7 @@ impl ConsoleClient {
             .call(ServiceMessage::new(ConsoleOpcode::Writeline.as_u16()).with_str(text));
     }
 
+    #[allow(dead_code)] // not called yet
     pub fn clear_row(&self, row: usize) {
         let _ = self
             .handle
@@ -68,6 +69,7 @@ impl ConsoleClient {
         );
     }
 
+    #[allow(dead_code)] // not called yet
     pub fn write_char_at(&self, row: usize, col: usize, ch: char) {
         let byte = [ch as u8];
         let _ = self.handle.call(

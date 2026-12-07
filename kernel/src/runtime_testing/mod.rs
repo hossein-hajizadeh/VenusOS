@@ -16,6 +16,7 @@ pub struct TestCase {
 pub struct TestSuite {
     pub name: &'static str,
     pub description: &'static str,
+    #[allow(dead_code)] // kept for debugging
     pub category_label: &'static str,
     pub category_tag: &'static str,
     pub cases: &'static [TestCase],

@@ -90,11 +90,13 @@ fn alloc_error_handler(layout: Layout) -> ! {
 }
 
 /// Get panic statistics for debugging
+#[allow(dead_code)] // not called yet
 pub fn get_panic_count() -> u32 {
     PANIC_COUNT.load(core::sync::atomic::Ordering::Relaxed)
 }
 
 /// Get last panic information
+#[allow(dead_code)] // not called yet
 pub fn get_last_panic_info() -> u64 {
     LAST_PANIC_INFO.load(core::sync::atomic::Ordering::Relaxed)
 }

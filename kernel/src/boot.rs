@@ -46,6 +46,7 @@ pub fn start_runtime() -> ! {
 }
 
 /// Interactive username prompt (currently unused but kept for future)
+#[allow(dead_code)] // not called yet
 pub fn prompt_for_username(console: &ConsoleClient) {
     const PROMPT_ROW: usize = 2;
     const GREETING_ROW: usize = PROMPT_ROW + 1;

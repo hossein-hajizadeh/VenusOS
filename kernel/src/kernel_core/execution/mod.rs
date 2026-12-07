@@ -5,4 +5,3 @@ pub mod loader;
 
 pub use entry::*;
 pub use loader::{load_elf_image, ElfLoadError};
-

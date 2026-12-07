@@ -59,6 +59,7 @@ impl<'a> ServiceMessage<'a> {
         self
     }
 
+    #[allow(dead_code)] // not called yet
     pub fn with_bytes(mut self, bytes: &'a [u8]) -> Self {
         self.bytes = Some(bytes);
         self
@@ -83,7 +84,9 @@ impl<'a> ServiceMessage<'a> {
 pub enum ServiceResponse<'a> {
     None,
     Usize(usize),
+    #[allow(dead_code)] // error variant kept for completeness
     Str(&'a str),
+    #[allow(dead_code)] // error variant kept for completeness
     Bytes(&'a [u8]),
 }
 

@@ -11,9 +11,7 @@ pub mod types;
 pub mod user_processes_test;
 
 use crate::kernel_core::scheduler::{self, TaskId};
-pub use address_space::{
-    AddressSpace, DEFAULT_USER_STACK_SIZE, DEFAULT_USER_STACK_TOP,
-};
+pub use address_space::{AddressSpace, DEFAULT_USER_STACK_SIZE, DEFAULT_USER_STACK_TOP};
 pub use types::{ExitStatus, ProcessError, ProcessId, ProcessInfo, ProcessState};
 
 const MAX_PROCESSES: usize = 32;
@@ -166,6 +164,7 @@ pub fn create_user_process(_entry_point: fn()) -> Result<ProcessHandle, ProcessE
 pub struct LoadedUserProcess {
     pub handle: ProcessHandle,
     pub entry_point: VirtAddr,
+    #[allow(dead_code)] // kept for debugging
     pub stack_pointer: VirtAddr,
 }
 
@@ -353,6 +352,7 @@ fn halt_forever() -> ! {
 }
 
 /// Get all active processes for debugging
+#[allow(dead_code)] // not called yet
 pub fn get_all_processes() -> alloc::vec::Vec<ProcessInfo> {
     let mut processes = alloc::vec::Vec::new();
     let table = PROCESS_TABLE.lock();
@@ -372,6 +372,7 @@ pub fn get_all_processes() -> alloc::vec::Vec<ProcessInfo> {
 }
 
 /// Kill a process by PID
+#[allow(dead_code)] // not called yet
 pub fn kill_process(pid: u16) -> Result<(), ProcessError> {
     let mut table = PROCESS_TABLE.lock();
     for record in table.iter_mut() {

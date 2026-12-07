@@ -15,6 +15,7 @@ pub fn tick() {
     }
 }
 
+#[allow(dead_code)] // not called yet
 pub fn ticks() -> u64 {
     TICKS.load(Ordering::Relaxed)
 }

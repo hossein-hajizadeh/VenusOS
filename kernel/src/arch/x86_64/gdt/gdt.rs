@@ -14,7 +14,9 @@ pub static mut TSS: Option<TaskStateSegment> = None;
 pub struct Selectors {
     pub code: SegmentSelector,
     pub data: SegmentSelector,
+    #[allow(dead_code)] // kept for debugging
     pub user_code: SegmentSelector,
+    #[allow(dead_code)] // kept for debugging
     pub user_data: SegmentSelector,
     pub tss: SegmentSelector,
 }

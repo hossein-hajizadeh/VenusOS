@@ -1,4 +1,3 @@
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ProcessState {
     Running,
@@ -8,6 +7,7 @@ pub enum ProcessState {
 #[derive(Debug)]
 pub enum ProcessError {
     TableFull,
+    #[allow(dead_code)] // error variant kept for completeness
     InvalidExitCode,
     ProcessNotFound,
     FrameExhausted,
@@ -34,6 +34,7 @@ impl ProcessId {
 
 /// Process information for debugging
 #[derive(Clone, Copy)]
+#[allow(dead_code)] // not called yet
 pub struct ProcessInfo {
     pub pid: u16,
     pub state_ptr: *const ProcessState,
@@ -43,6 +44,7 @@ pub struct ProcessInfo {
 
 impl ProcessInfo {
     /// Get state name as string
+    #[allow(dead_code)] // not called yet
     pub fn get_state_name(&self) -> &'static str {
         unsafe {
             match *self.state_ptr {
@@ -53,6 +55,7 @@ impl ProcessInfo {
     }
 
     /// Get process type as string
+    #[allow(dead_code)] // not called yet
     pub fn get_type_name(&self) -> &'static str {
         if self.is_user_space {
             "User"

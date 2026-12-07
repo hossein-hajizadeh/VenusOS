@@ -1,3 +1,5 @@
+#![allow(dead_code)] // driver/helper API: not every function has a caller yet
+
 use spin::Mutex;
 use x86_64::{
     structures::paging::{PageTableFlags, PhysFrame, Size4KiB},

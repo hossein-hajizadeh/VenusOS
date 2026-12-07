@@ -1,5 +1,7 @@
 //! User mode entry facade.
 
+#![allow(dead_code)] // driver/helper API: not every function has a caller yet
+
 use x86_64::VirtAddr;
 
 use crate::{

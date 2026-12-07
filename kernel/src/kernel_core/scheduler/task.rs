@@ -10,6 +10,7 @@ pub enum TaskState {
 
 #[derive(Clone, Copy)]
 pub struct Task {
+    #[allow(dead_code)] // kept for debugging
     pub id: usize,
     pub stack_ptr: u64,
     pub kernel_stack_top: u64,
@@ -32,6 +33,7 @@ pub type ThreadFn = fn();
 
 /// Task information for debugging
 #[derive(Clone, Copy)]
+#[allow(dead_code)] // not called yet
 pub struct TaskInfo {
     pub task_id: usize,
     pub pid: u16,

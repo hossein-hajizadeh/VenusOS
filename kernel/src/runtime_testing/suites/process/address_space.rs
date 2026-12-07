@@ -156,6 +156,7 @@ fn case_stack_mapping_layout() -> bool {
     true
 }
 
+#[allow(dead_code)] // not called yet
 fn case_capacity_probe() -> bool {
     trace_info!(
         "[UTEST][PROC-AS] capacity probe starting with {} frames remaining",
@@ -192,7 +193,7 @@ fn case_capacity_probe() -> bool {
             }
         }
 
-        if count == 100  {
+        if count == 100 {
             break;
         }
     }

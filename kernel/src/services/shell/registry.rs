@@ -5,9 +5,11 @@ pub type CommandResult = Result<(), CommandError>;
 
 #[derive(Debug, Clone)]
 pub enum CommandError {
+    #[allow(dead_code)] // error variant kept for completeness
     InvalidCommand,
     MissingArgument,
     InvalidArgument,
+    #[allow(dead_code)] // error variant kept for completeness
     ExecutionFailed,
 }
 

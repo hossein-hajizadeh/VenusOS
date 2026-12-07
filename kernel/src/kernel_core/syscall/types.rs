@@ -5,7 +5,9 @@ pub struct SyscallArgs {
     pub arg1: u64,
     pub arg2: u64,
     pub arg3: u64,
+    #[allow(dead_code)] // kept for debugging
     pub arg4: u64,
+    #[allow(dead_code)] // kept for debugging
     pub arg5: u64,
 }
 
@@ -86,6 +88,7 @@ impl SyscallReturn {
 
 #[derive(Debug, Clone, Copy)]
 pub enum SyscallError {
+    #[allow(dead_code)] // error variant kept for completeness
     Unknown,
     InvalidNumber,
     ServiceUnavailable,
@@ -100,6 +103,7 @@ pub enum SyscallError {
     FsNotInitialized,
     // Process errors
     ProcessNotFound,
+    #[allow(dead_code)] // error variant kept for completeness
     ProcessAlreadyExited,
 }
 

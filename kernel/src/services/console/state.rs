@@ -12,6 +12,7 @@ pub(super) fn init_vga() {
     console::init_vga();
 }
 
+#[allow(dead_code)] // not called yet
 pub(super) fn disable_framebuffer() {
     console::disable_framebuffer();
 }

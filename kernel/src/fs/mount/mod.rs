@@ -23,6 +23,7 @@ pub enum FileSystemKind {
 pub struct MountPoint {
     pub prefix: &'static str,
     pub device: &'static dyn BlockDevice,
+    #[allow(dead_code)] // kept for debugging
     pub is_ready: bool,
     pub filesystem: Option<FileSystemKind>,
 }

@@ -29,6 +29,7 @@ pub fn init() {
     }
 }
 
+#[allow(dead_code)] // not called yet
 pub fn write_byte(byte: u8) {
     let _guard = SerialGuard::new();
     unsafe {

@@ -1,6 +1,5 @@
 use crate::trace_info;
 
-
 use core::mem::size_of;
 use core::sync::atomic::{AtomicBool, Ordering};
 
@@ -82,10 +81,12 @@ pub fn maybe_yield() {
     }
 }
 
+#[allow(dead_code)] // not called yet
 pub fn block_current() {
     schedule::block_current_internal(None);
 }
 
+#[allow(dead_code)] // not called yet
 pub fn sleep(delay_ticks: u64) {
     let wake_at = timer::ticks().saturating_add(delay_ticks);
     schedule::block_current_internal(Some(wake_at));
@@ -171,6 +172,7 @@ pub fn finish_current() -> ! {
 }
 
 /// Get all active tasks for debugging
+#[allow(dead_code)] // not called yet
 pub fn get_all_tasks() -> alloc::vec::Vec<task::TaskInfo> {
     let mut tasks = alloc::vec::Vec::new();
 

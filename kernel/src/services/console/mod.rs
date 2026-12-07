@@ -19,6 +19,7 @@ pub fn init_framebuffer(info: FramebufferInfo) {
     state::init_framebuffer(info);
 }
 
+#[allow(dead_code)] // not called yet
 pub fn disable_framebuffer() {
     state::disable_framebuffer();
 }
@@ -30,4 +31,3 @@ pub fn write(text: &str) {
 pub fn write_line(text: &str) {
     state::write_line(text);
 }
-

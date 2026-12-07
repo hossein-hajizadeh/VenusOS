@@ -1,7 +1,5 @@
 use crate::kernel_core::process::AddressSpace;
-use crate::kernel_core::scheduler::{
-    TaskState, CURRENT_TASK, NEED_RESCHED, READY_QUEUE, TASKS,
-};
+use crate::kernel_core::scheduler::{TaskState, CURRENT_TASK, NEED_RESCHED, READY_QUEUE, TASKS};
 use x86_64::VirtAddr;
 
 pub fn schedule(requeue_current: bool) {
@@ -97,6 +95,7 @@ fn reclaim_finished() {
     }
 }
 
+#[allow(dead_code)] // not called yet
 pub fn block_current_internal(wake_at: Option<u64>) {
     let were_enabled = x86_64::instructions::interrupts::are_enabled();
     x86_64::instructions::interrupts::disable();
@@ -149,6 +148,7 @@ fn activate_address_space(space: AddressSpace) {
     }
 }
 
+#[allow(dead_code)] // not called yet
 pub fn wake(task_id: super::task::TaskId) -> bool {
     let mut woke = false;
     x86_64::instructions::interrupts::without_interrupts(|| unsafe {
@@ -166,6 +166,7 @@ pub fn wake(task_id: super::task::TaskId) -> bool {
     woke
 }
 
+#[allow(dead_code)] // not called yet
 pub fn kill_task_by_pid(pid: u16) {
     x86_64::instructions::interrupts::without_interrupts(|| unsafe {
         for (idx, slot) in TASKS.iter_mut().enumerate() {

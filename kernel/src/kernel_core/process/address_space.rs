@@ -36,6 +36,7 @@ impl AddressSpace {
         Self { root: frame }
     }
 
+    #[allow(dead_code)] // not called yet
     pub fn new_from_current() -> Result<Self, AddressSpaceError> {
         let frame = mem::allocate_frame().ok_or(AddressSpaceError::FrameExhausted)?;
         unsafe {
@@ -91,6 +92,7 @@ impl AddressSpace {
     }
 }
 
+#[allow(dead_code)] // not called yet
 unsafe fn clone_active_root(target: PhysFrame) {
     let src = active_root_table() as *const PageTable;
     let dst = pml4_ptr(target);

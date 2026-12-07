@@ -226,6 +226,7 @@ impl BitmapFrameAllocator {
         }
     }
 
+    #[allow(dead_code)] // not called yet
     pub fn free_frame(&mut self, frame: PhysFrame) {
         self.free_frames(frame, 1);
     }

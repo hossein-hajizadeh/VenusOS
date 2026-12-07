@@ -1,3 +1,5 @@
+#![allow(dead_code)] // driver/helper API: not every function has a caller yet
+
 use core::marker::PhantomData;
 
 /// Raw MMIO register mapped to a fixed address. Wraps an address in a type-safe

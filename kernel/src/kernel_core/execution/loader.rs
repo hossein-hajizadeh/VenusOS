@@ -177,7 +177,9 @@ struct ElfHeader {
     program_header_offset: u64,
     program_header_entry_size: u16,
     program_header_count: u16,
+    #[allow(dead_code)] // kept for debugging
     elf_type: u16,
+    #[allow(dead_code)] // kept for debugging
     machine: u16,
 }
 
@@ -295,6 +297,7 @@ struct ProgramHeader {
     virt_addr: u64,
     file_size: u64,
     mem_size: u64,
+    #[allow(dead_code)] // kept for debugging
     align: u64,
 }
 

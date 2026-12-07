@@ -1,8 +1,5 @@
 //! Interrupt Descriptor Table (IDT) management
-use x86_64::{
-    structures::idt::InterruptDescriptorTable,
-    PrivilegeLevel, VirtAddr,
-};
+use x86_64::{structures::idt::InterruptDescriptorTable, PrivilegeLevel, VirtAddr};
 
 use crate::arch::x86_64::{
     gdt::DF_IST,
@@ -17,9 +14,6 @@ mod syscall;
 
 // Global IDT declaration
 static mut IDT: InterruptDescriptorTable = InterruptDescriptorTable::new();
-
-
-
 
 /// Initialize the Interrupt Descriptor Table (IDT)
 pub fn init() {

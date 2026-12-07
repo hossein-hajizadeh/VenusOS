@@ -33,6 +33,7 @@ pub fn parse_number(input: &str) -> Result<u64, ParseNumberError> {
 }
 
 /// Parse signed decimal integers.
+#[allow(dead_code)] // not called yet
 pub fn parse_signed_number(input: &str) -> Result<i64, ParseNumberError> {
     input
         .trim()

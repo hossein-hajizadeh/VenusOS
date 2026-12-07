@@ -6,8 +6,7 @@ use crate::{
     kernel_core::memory::mem,
     libs::{
         trace::{
-            clear_filters, dump_filtered, get_buffer_stats, set_filter_pattern,
-            set_level, Level,
+            clear_filters, dump_filtered, get_buffer_stats, set_filter_pattern, set_level, Level,
         },
         utils::parsing,
     },

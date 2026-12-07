@@ -2,6 +2,7 @@ pub mod disk;
 
 #[derive(Debug, Clone, Copy)]
 pub enum BlockError {
+    #[allow(dead_code)] // error variant kept for completeness
     NotReady,
     Io,
     BufferTooSmall,

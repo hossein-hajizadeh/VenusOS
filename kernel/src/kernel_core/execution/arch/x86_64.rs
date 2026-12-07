@@ -1,5 +1,7 @@
 //! x86_64-specific user mode operations.
 
+#![allow(dead_code)] // driver/helper API: not every function has a caller yet
+
 use x86_64::VirtAddr;
 
 use crate::trace_info;

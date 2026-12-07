@@ -1,3 +1,5 @@
+#![allow(dead_code)] // driver/helper API: not every function has a caller yet
+
 use core::ptr::{read_volatile, write_volatile};
 
 use x86_64::registers::model_specific::Msr;

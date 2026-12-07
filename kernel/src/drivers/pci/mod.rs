@@ -1,3 +1,5 @@
+#![allow(dead_code)] // driver/helper API: not every function has a caller yet
+
 use alloc::vec::Vec;
 use core::sync::atomic::{AtomicBool, Ordering};
 use x86_64::instructions::port::Port;

@@ -2,8 +2,11 @@
 pub struct MousePacket {
     pub dx: i8,
     pub dy: i8,
+    #[allow(dead_code)] // kept for debugging
     pub left: bool,
+    #[allow(dead_code)] // kept for debugging
     pub right: bool,
+    #[allow(dead_code)] // kept for debugging
     pub middle: bool,
 }
 

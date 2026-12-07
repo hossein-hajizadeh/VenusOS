@@ -71,6 +71,7 @@ struct LogFilter {
 }
 
 impl LogFilter {
+    #[allow(dead_code)] // not called yet
     const fn new() -> Self {
         Self {
             level_filter: None,
@@ -159,6 +160,7 @@ fn serial_log(level: Level, msg: &str) {
 }
 
 /// Dump with timestamp information
+#[allow(dead_code)] // not called yet
 pub fn dump_recent_with_timestamp<F>(sink: F)
 where
     F: FnMut(Level, usize, &str),
@@ -172,6 +174,7 @@ pub fn get_buffer_stats() -> (usize, usize, u8) {
 }
 
 /// Set level filter for logs
+#[allow(dead_code)] // not called yet
 pub fn set_filter_level(level: Option<Level>) {
     unsafe {
         GLOBAL_FILTER.set_level_filter(level);

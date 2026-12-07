@@ -44,6 +44,7 @@ impl Clone for FsVolumeContext {
 pub struct ResolvedPath {
     pub mounted: FsVolumeContext,
     pub mounted_index: usize,
+    #[allow(dead_code)] // kept for debugging
     pub prefix: &'static str,
     pub relative_path: String,
 }
@@ -100,10 +101,12 @@ impl DirEntry {
 
 #[derive(Debug)]
 pub enum FsError {
+    #[allow(dead_code)] // kept for debugging
     Block(BlockError),
     NameTooLong,
     NotFound,
     DirectoryFull,
+    #[allow(dead_code)] // error variant kept for completeness
     NotInitialized,
     UnsupportedBlockSize,
     NoBlockDevice,
