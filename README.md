@@ -195,7 +195,8 @@ each user task on a task switch (`fxsave`/`fxrstor`, `arch/x86_64/fpu.rs`); the 
 built without them.
 
 The C programs on the apps CD: `c_hello` (printf and argv), `c_files` (keyboard input and files),
-`c_memory` (malloc, realloc and a 4 MiB block) and `c_float` (double and long double).
+`c_memory` (malloc, realloc and a 4 MiB block), `c_float` (double and long double) and
+`c_names` (asks for a name and appends it to `/names.txt`).
 
 ## Running on real hardware
 
