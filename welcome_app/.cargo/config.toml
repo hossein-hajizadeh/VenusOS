@@ -3,7 +3,12 @@ target = "x86_64-unknown-none"
 
 [target.x86_64-unknown-none]
 linker = "rust-lld"
+# Fixed-address executables: the kernel ELF loader maps segments but applies no relocations.
+# The programs are linked at 0x8000400000 (see linker.ld), above 2 GiB, so they need the large
+# code model.
 rustflags = [
+    "-C", "relocation-model=static",
+    "-C", "code-model=large",
     "-C", "link-arg=-static",
     "-C", "link-arg=-Tlinker.ld",
 ]

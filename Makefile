@@ -12,6 +12,8 @@ DISK_SIZE    ?= 64M
 WELCOME_APP_ELF = welcome_app/target/$(TARGET_TRIPLE)/release/welcome_app
 # user programs that GRUB loads as Multiboot2 modules (see boot/grub.cfg)
 MODULE_APPS  = hello
+# user programs put on the CD in /apps; the kernel reads them when they are started
+CDROM_APPS   = fib
 
 BOOT_SRCS    = kernel/src/boot/multiboot2_header.S \
                kernel/src/boot/long_mode.S
@@ -60,6 +62,9 @@ iso: build $(KERNEL_ELF)
 	cp $(KERNEL_ELF) iso_root/boot/kernel.elf
 	mkdir -p iso_root/boot/apps
 	for app in $(MODULE_APPS); do cp welcome_app/target/$(TARGET_TRIPLE)/release/$$app iso_root/boot/apps/$$app.elf; done
+	mkdir -p iso_root/apps
+	for app in $(CDROM_APPS); do cp welcome_app/target/$(TARGET_TRIPLE)/release/$$app iso_root/apps/$$app.elf; done
+	echo 'VenusOS CD. Programs in /apps can be started with: app run <name>' > iso_root/README.TXT
 	cp boot/grub.cfg iso_root/boot/grub/grub.cfg
 	@command -v $(GRUB_MKSTANDALONE) >/dev/null || (echo "Missing $(GRUB_MKSTANDALONE) for UEFI boot; install grub-efi-amd64 (or equivalent)" && exit 1)
 	mkdir -p iso_root/EFI/BOOT

@@ -31,6 +31,9 @@ impl CommandHandler for AppCommand {
                 console.write_line("Usage:");
                 console.write_line("  app list         - show available programs");
                 console.write_line("  app run <name>   - start a program in user mode");
+                console.write_line(
+                    "  app run <path>   - start an ELF file from the CD, e.g. /apps/fib.elf",
+                );
             }
         }
         Ok(())
@@ -39,7 +42,9 @@ impl CommandHandler for AppCommand {
     fn complete(&self, line: &str) -> Option<String> {
         let mut phrases: Vec<String> = Vec::new();
         phrases.push(String::from("app list"));
-        apps::for_each(|app| phrases.push(format!("app run {}", app.name)));
+        for app in apps::list() {
+            phrases.push(format!("app run {}", app.name));
+        }
         let refs: Vec<&str> = phrases.iter().map(|s| s.as_str()).collect();
         complete_phrases(line, &refs)
     }
@@ -65,28 +70,38 @@ impl CommandHandler for WelcomeAppCommand {
 
 fn list(console: &ConsoleClient) {
     console.write_line("NAME             SOURCE      SIZE");
-    apps::for_each(|app| {
+    for app in apps::list() {
         console.write_line(&format!(
             "{:<16} {:<11} {} bytes",
             app.name,
             app.source.label(),
-            app.image.len()
+            app.size
         ));
-    });
+    }
 }
 
 fn run(name: &str, console: &ConsoleClient) {
-    let Some(app) = apps::find(name) else {
-        console.write_line(&format!("No program named '{}'. Try: app list", name));
-        return;
+    let image = match apps::load(name) {
+        Ok(image) => image,
+        Err(apps::AppError::NotFound) => {
+            console.write_line(&format!("No program named '{}'. Try: app list", name));
+            return;
+        }
+        Err(apps::AppError::Cdrom(err)) => {
+            console.write_line(&format!(
+                "[APP] cannot read {} from the CD: {:?}",
+                name, err
+            ));
+            return;
+        }
     };
-    match process::spawn_user_process_from_elf(app.image) {
+    match process::spawn_user_process_from_elf(&image) {
         Ok((handle, task_id)) => console.write_line(&format!(
             "[APP] {} started as PID {} (task {})",
-            app.name,
+            name,
             handle.id().raw(),
             task_id.0
         )),
-        Err(err) => console.write_line(&format!("[APP] failed to start {}: {:?}", app.name, err)),
+        Err(err) => console.write_line(&format!("[APP] failed to start {}: {:?}", name, err)),
     }
 }

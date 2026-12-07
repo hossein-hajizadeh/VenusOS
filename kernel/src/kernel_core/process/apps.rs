@@ -1,10 +1,13 @@
 //! Registry of user programs the shell can start by name.
 
-use alloc::{string::String, vec::Vec};
+use alloc::{borrow::Cow, format, string::String, vec::Vec};
 use spin::Once;
 
 use super::bundled_apps;
-use crate::{bootinfo::BootModule, trace_info, trace_warn};
+use crate::{bootinfo::BootModule, fs::iso9660, trace_info, trace_warn};
+
+/// Folder on the CD that `app list` scans; `<name>.elf` there runs as `app run <name>`.
+pub const CDROM_APP_DIR: &str = "/apps";
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum AppSource {
@@ -12,6 +15,8 @@ pub enum AppSource {
     Builtin,
     /// Loaded by GRUB as a Multiboot2 module, so it can change without rebuilding the kernel.
     BootModule,
+    /// Read from the CD when it is started.
+    Cdrom,
 }
 
 impl AppSource {
@@ -19,6 +24,7 @@ impl AppSource {
         match self {
             AppSource::Builtin => "built-in",
             AppSource::BootModule => "boot module",
+            AppSource::Cdrom => "cdrom",
         }
     }
 }
@@ -80,14 +86,60 @@ fn module_apps() -> &'static [App] {
     MODULE_APPS.get().map(|apps| apps.as_slice()).unwrap_or(&[])
 }
 
-pub fn for_each(mut visit: impl FnMut(&App)) {
-    BUILTIN.iter().chain(module_apps()).for_each(&mut visit);
+pub struct AppInfo {
+    pub name: String,
+    pub source: AppSource,
+    pub size: usize,
 }
 
-pub fn find(name: &str) -> Option<App> {
-    BUILTIN
+/// Every program that `app run` can start: built-in, boot modules, then the CD's app folder.
+pub fn list() -> Vec<AppInfo> {
+    let mut apps: Vec<AppInfo> = BUILTIN
+        .iter()
+        .chain(module_apps())
+        .map(|app| AppInfo {
+            name: String::from(app.name),
+            source: app.source,
+            size: app.image.len(),
+        })
+        .collect();
+    if let Ok(entries) = iso9660::list_dir(CDROM_APP_DIR) {
+        for entry in entries.iter().filter(|e| !e.is_dir) {
+            if let Some(name) = entry.name.strip_suffix(".elf") {
+                apps.push(AppInfo {
+                    name: String::from(name),
+                    source: AppSource::Cdrom,
+                    size: entry.size as usize,
+                });
+            }
+        }
+    }
+    apps
+}
+
+#[derive(Debug)]
+pub enum AppError {
+    NotFound,
+    Cdrom(iso9660::IsoError),
+}
+
+/// Get a program's ELF image by name, or by a full CD path such as `/apps/fib.elf`.
+pub fn load(name: &str) -> Result<Cow<'static, [u8]>, AppError> {
+    if name.contains('/') {
+        return iso9660::read_file(name)
+            .map(Cow::Owned)
+            .map_err(AppError::Cdrom);
+    }
+    if let Some(app) = BUILTIN
         .iter()
         .chain(module_apps())
         .find(|app| app.name == name)
-        .copied()
+    {
+        return Ok(Cow::Borrowed(app.image));
+    }
+    match iso9660::read_file(&format!("{}/{}.elf", CDROM_APP_DIR, name)) {
+        Ok(image) => Ok(Cow::Owned(image)),
+        Err(iso9660::IsoError::NotFound) => Err(AppError::NotFound),
+        Err(err) => Err(AppError::Cdrom(err)),
+    }
 }

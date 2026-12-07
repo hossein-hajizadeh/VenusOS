@@ -21,9 +21,11 @@ The name is a tribute to my wife, Venus.
 - Preemptive round-robin scheduler with kernel threads
 - User mode (ring 3) processes, `int 0x80` system calls
 - ELF64 loader and user programs started from the shell with `app list` / `app run <name>`:
-  `welcome` is embedded in the kernel, `hello` is loaded by GRUB as a Multiboot2 module
-- PCI enumeration, ATA PIO disk driver
+  `welcome` is embedded in the kernel, `hello` is loaded by GRUB as a Multiboot2 module and
+  `fib` is read from the CD when it is started
+- PCI enumeration, ATA PIO disk driver, ATAPI CD-ROM driver
 - VenusFS: a small custom filesystem with a mount table
+- Read-only ISO9660 (with Rock Ridge names) for the CD: `cdrom ls`, `cdrom cat`
 - VGA text console and a linear framebuffer console with a bitmap font
 - PS/2 keyboard and mouse (with a cursor on the framebuffer), serial port (COM1)
 - An interactive shell with history and tab completion
@@ -53,8 +55,8 @@ kernel/
     services/         console service, shell and its commands, status bar
     runtime_testing/  in-kernel test suites
     libs/             trace, syscall wrappers, small utilities
-welcome_app/          user-space programs: `welcome` (embedded in the kernel) and `src/bin/hello.rs`
-                      (shipped as a GRUB module)
+welcome_app/          user-space programs: `welcome` (embedded in the kernel), `src/bin/hello.rs`
+                      (a GRUB module) and `src/bin/fib.rs` (a file in /apps on the CD)
 ```
 
 ## Building
@@ -77,13 +79,21 @@ The toolchain is pinned in `rust-toolchain.toml`, because newer nightlies no lon
 
 ### Adding a user program without rebuilding the kernel
 
-1. Add `welcome_app/src/bin/<name>.rs` (copy `hello.rs`).
-2. Add the name to `MODULE_APPS` in the `Makefile`.
-3. Add `module2 /boot/apps/<name>.elf <name>` to `boot/grub.cfg`.
-4. `make iso`, boot, then `app list` and `app run <name>`.
+The simplest way is to put it on the CD:
 
-GRUB loads each module into memory next to the kernel; the kernel finds them in the Multiboot2
-boot information, copies them into its heap and registers them by name.
+1. Add `welcome_app/src/bin/<name>.rs` (copy `fib.rs`).
+2. Add the name to `CDROM_APPS` in the `Makefile`; it is copied to `/apps/<name>.elf` on the ISO.
+3. `make iso`, boot, then `app list` and `app run <name>`.
+
+The kernel reads `/apps` from the CD every time `app list` runs and loads the file only when the
+program is started. `app run /some/path.elf` starts any ELF file on the CD.
+
+A program can also be loaded by GRUB as a Multiboot2 module (`MODULE_APPS` in the `Makefile` and a
+`module2 /boot/apps/<name>.elf <name>` line in `boot/grub.cfg`). GRUB puts it in memory next to the
+kernel; the kernel finds it in the boot information and copies it into its heap.
+
+In VMware the CD drive has to be on the IDE controller (not SATA), because only the legacy IDE
+ports are supported.
 
 ## Running on real hardware
 
