@@ -5,7 +5,6 @@ use crate::{
     services::console::ConsoleClient,
     trace_info,
 };
-use alloc::format;
 use x86_64::instructions::interrupts;
 
 const ENABLE_DISK_INIT: bool = true;

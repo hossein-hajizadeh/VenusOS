@@ -1,4 +1,4 @@
-use core::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use core::sync::atomic::{AtomicU64, Ordering};
 
 use crate::kernel_core::scheduler::{TaskState, READY_QUEUE, STARTED, TASKS};
 

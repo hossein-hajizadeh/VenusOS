@@ -10,12 +10,7 @@ pub fn exit(args: &SyscallArgs) -> SyscallReturn {
 
     trace_info!("[SYSCALL] ProcessExit called with exit code: {}", exit_code);
 
-    // Call the process exit function
-    process::process_exit(exit_code);
-
-    // This function never returns, but we need to provide a return value
-    // for the compiler. The process_exit function will halt the current process.
-    SyscallReturn::Value(0)
+    process::process_exit(exit_code)
 }
 
 /// Handle ProcessGetPid syscall

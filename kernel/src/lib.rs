@@ -1,14 +1,9 @@
 #![no_std]
 #![no_main]
 #![feature(abi_x86_interrupt, alloc_error_handler)]
-#![allow(
-    dead_code,
-    unused_imports,
-    unused_mut,
-    unused_parens,
-    function_casts_as_integer,
-    static_mut_refs
-)]
+// Globals such as the GDT, IDT and console state are plain `static mut`s that are only
+// touched during single-core init or with interrupts disabled.
+#![allow(static_mut_refs)]
 
 extern crate alloc;
 

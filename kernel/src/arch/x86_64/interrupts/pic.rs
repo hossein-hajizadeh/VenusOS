@@ -1,6 +1,5 @@
 use core::arch::asm;
 
-use crate::trace_info;
 
 const PIC1_CMD: u16 = 0x20;
 const PIC1_DATA: u16 = 0x21;

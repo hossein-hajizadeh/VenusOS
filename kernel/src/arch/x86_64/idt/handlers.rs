@@ -5,7 +5,7 @@ use x86_64::{instructions::hlt, registers::control::Cr3, structures::idt::Interr
 use crate::{
     arch::x86_64::{
         apic::local_apic,
-        interrupts::{InterruptIndex, APIC_ERROR_VECTOR, SPURIOUS_VECTOR},
+        interrupts::{APIC_ERROR_VECTOR, SPURIOUS_VECTOR},
     },
     drivers::{keyboard, mouse, serial, timer},
     kernel_core::{memory::mem, process},

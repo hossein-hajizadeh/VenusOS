@@ -81,7 +81,7 @@ impl CommandHandler for RuntimeTestingCommand {
         });
 
         let suite_refs: Vec<&str> = suites.iter().map(|s| s.as_str()).collect();
-        complete_phrases(line, &suite_refs).map(|mut completion| completion)
+        complete_phrases(line, &suite_refs).map(|completion| completion)
     }
 }
 

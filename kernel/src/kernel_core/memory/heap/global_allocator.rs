@@ -1,5 +1,4 @@
 use core::alloc::{GlobalAlloc, Layout};
-use core::ptr::null_mut;
 use core::sync::atomic::{AtomicBool, Ordering};
 
 use super::boot_allocator::BootAllocator;
@@ -21,7 +20,7 @@ unsafe impl GlobalAlloc for SwitchableAllocator {
         }
     }
 
-    unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
+    unsafe fn dealloc(&self, ptr: *mut u8, _layout: Layout) {
         if USE_RUNTIME.load(Ordering::Acquire) {
             RUNTIME_ALLOCATOR.lock().dealloc(ptr)
         } else {

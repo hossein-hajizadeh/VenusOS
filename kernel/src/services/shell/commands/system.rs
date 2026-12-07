@@ -9,7 +9,7 @@ use crate::{
     },
     trace_info,
 };
-use alloc::{format, string::String, vec::Vec};
+use alloc::{format, string::String};
 
 /// System command handler for basic system operations
 pub struct SystemCommand;
@@ -113,7 +113,6 @@ impl SystemCommand {
             scheduler::maybe_yield();
         }
 
-        arch::shutdown();
-        Ok(())
+        arch::shutdown()
     }
 }

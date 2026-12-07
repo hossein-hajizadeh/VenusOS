@@ -1,6 +1,6 @@
 use super::{
     helpers,
-    types::{SyscallArgs, SyscallError, SyscallReturn},
+    types::{SyscallArgs, SyscallReturn},
 };
 
 pub fn write(args: &SyscallArgs, newline: bool) -> SyscallReturn {

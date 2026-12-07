@@ -1,7 +1,6 @@
 use crate::kernel_core::process::{self, ProcessHandle};
 
 use super::{
-    queue::ReadyQueue,
     task::{Task, TaskId, ThreadFn},
     {allocate_slot, prepare_stack, NEED_RESCHED, READY_QUEUE, STARTED, TASKS},
 };

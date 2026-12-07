@@ -5,7 +5,7 @@ use crate::fs::block_device::BlockDevice;
 
 use super::{DirEntry, FsError, DIR_SECTORS, DIR_START_LBA, ENTRY_SIZE, NAME_LEN};
 
-pub(super) struct DirectoryTable {
+pub(crate) struct DirectoryTable {
     entries: Vec<DirEntry>,
     block_size: usize,
     is_loaded: bool,

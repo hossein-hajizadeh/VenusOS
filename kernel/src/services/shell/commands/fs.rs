@@ -4,13 +4,13 @@ use crate::{
         console::ConsoleClient,
         shell::{
             completion::complete_phrases,
-            registry::{CommandError, CommandHandler, CommandResult},
+            registry::{CommandHandler, CommandResult},
         },
     },
     trace_warn,
 };
 use alloc::string::String;
-use alloc::{format, vec, vec::Vec};
+use alloc::{format, vec::Vec};
 use core::str;
 
 /// File system command handler

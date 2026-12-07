@@ -1,5 +1,3 @@
-use core::sync::atomic::{AtomicU16, Ordering};
-use x86_64::registers::control::Cr3;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ProcessState {

@@ -1,8 +1,7 @@
 use crate::kernel_core::process::AddressSpace;
 use crate::kernel_core::scheduler::{
-    TaskState, CURRENT_TASK, NEED_RESCHED, READY_QUEUE, STARTED, TASKS,
+    TaskState, CURRENT_TASK, NEED_RESCHED, READY_QUEUE, TASKS,
 };
-use crate::trace_info;
 use x86_64::VirtAddr;
 
 pub fn schedule(requeue_current: bool) {
@@ -63,8 +62,8 @@ pub unsafe fn schedule_impl(requeue_current: bool, were_enabled: bool, from_inte
         x86_64::instructions::interrupts::enable();
     }
 
-    let prev_pid = prev.and_then(|id| TASKS[id].as_ref().map(|t| t.process.id().raw()));
-    let next_pid = TASKS[next_id]
+    let _prev_pid = prev.and_then(|id| TASKS[id].as_ref().map(|t| t.process.id().raw()));
+    let _next_pid = TASKS[next_id]
         .as_ref()
         .map(|t| t.process.id().raw())
         .unwrap_or(0);

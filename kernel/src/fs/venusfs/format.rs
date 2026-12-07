@@ -51,7 +51,7 @@ pub(super) fn format_mounted_device(mounted: &mut FsVolumeContext) -> Result<(),
     mounted.superblock = Superblock::empty();
     mounted.is_valid_format = true;
     mounted.directory.reset();
-    let mut zero = vec![0u8; mounted.block_size];
+    let zero = vec![0u8; mounted.block_size];
     super::write_block(mounted.device, SUPERBLOCK_LBA, &zero)?;
     for i in 0..DIR_SECTORS {
         super::write_block(mounted.device, DIR_START_LBA + i as u32, &zero)?;

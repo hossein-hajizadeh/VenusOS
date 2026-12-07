@@ -4,7 +4,7 @@ use alloc::{
 };
 use core::cmp;
 
-use super::registry::{CommandHandler, CommandRegistry};
+use super::registry::CommandRegistry;
 
 #[derive(Clone, Copy)]
 pub struct CompletionItem<'a> {

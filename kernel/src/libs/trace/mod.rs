@@ -6,7 +6,7 @@ use core::{
     sync::atomic::{AtomicBool, AtomicU8, AtomicUsize, Ordering},
 };
 
-use crate::drivers::{keyboard, serial};
+use crate::drivers::serial;
 use crate::services::console;
 
 /// Timer for timestamps - simple counter based implementation
@@ -159,7 +159,7 @@ fn serial_log(level: Level, msg: &str) {
 }
 
 /// Dump with timestamp information
-pub fn dump_recent_with_timestamp<F>(mut sink: F)
+pub fn dump_recent_with_timestamp<F>(sink: F)
 where
     F: FnMut(Level, usize, &str),
 {

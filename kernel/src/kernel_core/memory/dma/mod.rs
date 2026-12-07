@@ -97,4 +97,3 @@ pub fn dma_free(region: DmaRegion) {
 }
 
 pub mod ring;
-pub use ring::DmaRing;

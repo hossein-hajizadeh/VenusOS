@@ -1,11 +1,9 @@
-use alloc::format;
 use core::sync::atomic::{AtomicU16, Ordering};
 use spin::Mutex;
 use x86_64::{registers::control::Cr3, VirtAddr};
 
 use crate::trace_info;
 
-pub use crate::kernel_core::execution::*;
 pub mod address_space;
 pub mod bundled_apps;
 pub mod elf;
@@ -14,7 +12,7 @@ pub mod user_processes_test;
 
 use crate::kernel_core::scheduler::{self, TaskId};
 pub use address_space::{
-    AddressSpace, AddressSpaceError, DEFAULT_USER_STACK_SIZE, DEFAULT_USER_STACK_TOP,
+    AddressSpace, DEFAULT_USER_STACK_SIZE, DEFAULT_USER_STACK_TOP,
 };
 pub use types::{ExitStatus, ProcessError, ProcessId, ProcessInfo, ProcessState};
 
@@ -316,9 +314,6 @@ pub fn process_exit(exit_code: i32) -> ! {
 
     // Notify scheduler that this process has finished
     crate::kernel_core::scheduler::finish_current();
-
-    // This should never be reached
-    halt_forever();
 }
 
 fn cleanup_process_resources(process_id: ProcessId) {

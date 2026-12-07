@@ -3,7 +3,7 @@
 //! Provides a very small 64-bit little-endian ELF parser that can map
 //! loadable segments directly into a user [`AddressSpace`].
 
-use core::{convert::TryInto, ptr};
+use core::ptr;
 
 use x86_64::{
     structures::paging::{PageTableFlags, Size4KiB},

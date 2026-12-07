@@ -1,15 +1,12 @@
-#[macro_use]
 use crate::trace_info;
 
-use alloc::format;
-use alloc::string::String;
 
 use core::mem::size_of;
-use core::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use core::sync::atomic::{AtomicBool, Ordering};
 
 use x86_64::instructions::{hlt, interrupts};
 
-use crate::kernel_core::process::{self, AddressSpace, ProcessHandle};
+use crate::kernel_core::process::ProcessHandle;
 
 mod context;
 mod queue;
@@ -18,16 +15,11 @@ mod spawn;
 mod task;
 mod timer;
 
-pub use context::switch;
-pub use queue::ReadyQueue;
-pub use spawn::{spawn, spawn_in, spawn_user};
-pub use task::{SpawnError, Task, TaskId, TaskInfo, TaskState, ThreadFn};
+pub use spawn::{spawn, spawn_user};
+pub use task::{TaskId, TaskState};
 
-pub use schedule::{
-    block_current_internal, kill_task_by_pid, schedule, schedule_impl, switch_to, wake,
-};
-pub use spawn::spawn_idle;
-pub use timer::{tick, ticks};
+pub use schedule::kill_task_by_pid;
+pub use timer::tick;
 
 const MAX_TASKS: usize = 8;
 const STACK_SIZE: usize = 0x4000;
@@ -51,7 +43,7 @@ pub fn init() {
     {
         trace_info!(
             "[SCHED] trampoline={:#x}, idle_stack_base={:#x}",
-            thread_trampoline as usize,
+            thread_trampoline as *const () as usize,
             unsafe { STACKS[0].as_ptr() as usize }
         );
         interrupts::without_interrupts(|| {
@@ -131,7 +123,7 @@ unsafe fn prepare_stack(slot: usize) -> (u64, u64) {
     let mut sp = top;
 
     sp -= size_of::<u64>() as u64;
-    *(sp as *mut u64) = thread_trampoline as u64;
+    *(sp as *mut u64) = thread_trampoline as *const () as u64;
 
     sp -= size_of::<u64>() as u64; // rbp
     *(sp as *mut u64) = 0;

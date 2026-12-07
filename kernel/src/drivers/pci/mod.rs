@@ -7,9 +7,6 @@ use crate::{trace_info, trace_warn};
 const CONFIG_ADDRESS: u16 = 0xCF8;
 const CONFIG_DATA: u16 = 0xCFC;
 
-pub const CLASS_SERIAL_BUS: u8 = 0x0C;
-pub const SUBCLASS_USB: u8 = 0x03;
-
 static INITIALIZED: AtomicBool = AtomicBool::new(false);
 static mut DEVICES: Option<Vec<PciDevice>> = None;
 static EMPTY: [PciDevice; 0] = [];

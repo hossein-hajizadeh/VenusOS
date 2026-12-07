@@ -7,7 +7,7 @@ use crate::{
     runtime_testing::{TestCase, TestSuite},
     trace_warn,
 };
-use alloc::{vec, vec::Vec};
+use alloc::vec;
 use x86_64::instructions::segmentation::{Segment, CS, DS};
 
 const ARCH_CASES: &[TestCase] = &[

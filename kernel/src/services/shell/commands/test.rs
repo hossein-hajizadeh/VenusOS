@@ -3,12 +3,12 @@ use crate::{
     services::console::ConsoleClient,
     services::shell::{
         completion::complete_phrases,
-        registry::{CommandError, CommandHandler, CommandResult},
+        registry::{CommandHandler, CommandResult},
     },
     trace_info,
 };
 use alloc::format;
-use alloc::{string::String, vec::Vec};
+use alloc::string::String;
 
 /// Test command handler for various system tests
 pub struct TestCommand;

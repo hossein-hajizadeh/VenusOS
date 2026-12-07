@@ -192,7 +192,7 @@ fn case_capacity_probe() -> bool {
             }
         }
 
-        if (count == 100) {
+        if count == 100  {
             break;
         }
     }

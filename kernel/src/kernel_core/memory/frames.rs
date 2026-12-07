@@ -102,7 +102,7 @@ impl BitmapFrameAllocator {
             return;
         }
 
-        let mut first = (aligned_start / PAGE_SIZE) as usize;
+        let first = (aligned_start / PAGE_SIZE) as usize;
         let mut last = (aligned_end / PAGE_SIZE) as usize;
         if first >= MAX_FRAMES {
             return;

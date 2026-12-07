@@ -1,6 +1,6 @@
 //! Interrupt Descriptor Table (IDT) management
 use x86_64::{
-    structures::idt::{InterruptDescriptorTable, InterruptStackFrame},
+    structures::idt::InterruptDescriptorTable,
     PrivilegeLevel, VirtAddr,
 };
 
@@ -18,13 +18,8 @@ mod syscall;
 // Global IDT declaration
 static mut IDT: InterruptDescriptorTable = InterruptDescriptorTable::new();
 
-pub use handlers::{
-    apic_error, apic_timer, df, halt_loop, has_err, keyboard_irq, mouse_irq, serial_irq, spurious,
-};
 
-pub use handlers_page_fault::pf;
 
-pub use syscall::{syscall_int80_handler, SavedRegisters};
 
 /// Initialize the Interrupt Descriptor Table (IDT)
 pub fn init() {

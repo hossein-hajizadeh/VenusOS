@@ -3,19 +3,17 @@ use crate::services::shell::{
     registry::{CommandError, CommandHandler, CommandResult},
 };
 use crate::{
-    kernel_core::{memory::mem, scheduler},
+    kernel_core::memory::mem,
     libs::{
         trace::{
-            clear_filters, dump_filtered, get_buffer_stats, set_filter_level, set_filter_pattern,
+            clear_filters, dump_filtered, get_buffer_stats, set_filter_pattern,
             set_level, Level,
         },
         utils::parsing,
     },
     services::console::ConsoleClient,
-    trace_info, trace_warn,
 };
-use alloc::{format, string::String, vec::Vec};
-use core::cmp;
+use alloc::{format, string::String};
 
 /// Debug command handler for memory and trace debugging
 pub struct DebugCommand;
