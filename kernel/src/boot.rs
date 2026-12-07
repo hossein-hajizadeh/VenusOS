@@ -31,6 +31,7 @@ pub fn start_runtime() -> ! {
         drivers::disk::init();
         drivers::disk::self_test();
     }
+    drivers::disk::atapi::init();
     fs::mount::set_disk_mount_enabled(ENABLE_DISK_INIT);
     fs::venusfs::init();
     drivers::mouse::init();
