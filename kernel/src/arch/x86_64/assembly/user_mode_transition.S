@@ -32,4 +32,23 @@ user_entry_stub:
     mov %ax, %fs
     mov %ax, %gs
 
+    # The program starts with every register 0, as on Linux. Kernel values must not leak into
+    # it, and the ABI gives rdx a meaning at entry: a function for atexit, or 0. glibc registers
+    # it, so a leftover value there was called when the program exited.
+    xor %eax, %eax
+    xor %ebx, %ebx
+    xor %ecx, %ecx
+    xor %edx, %edx
+    xor %esi, %esi
+    xor %edi, %edi
+    xor %ebp, %ebp
+    xor %r8d, %r8d
+    xor %r9d, %r9d
+    xor %r10d, %r10d
+    xor %r11d, %r11d
+    xor %r12d, %r12d
+    xor %r13d, %r13d
+    xor %r14d, %r14d
+    xor %r15d, %r15d
+
     iretq
