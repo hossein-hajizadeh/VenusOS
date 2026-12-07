@@ -31,7 +31,8 @@ The name is a tribute to my wife, Venus.
   `/cdrom1/...` are the CD drives (`/cdrom` is short for `/cdrom0`), every other path is the disk
   (`fs ls /cdrom/apps`, `fs cat /cdrom/readme.txt`)
 - VGA text console and a linear framebuffer console with a bitmap font
-- PS/2 keyboard and mouse (with a cursor on the framebuffer), serial port (COM1)
+- PS/2 keyboard and mouse (with a cursor on the framebuffer; the mouse is switched off for now,
+  `MOUSE_ENABLED` in `drivers/mouse/mod.rs`), serial port (COM1)
 - An interactive shell with history and tab completion
 - A runtime test framework that runs test suites inside the kernel (`utest`)
 - A trace/log system with levels and filters, printed to serial and console

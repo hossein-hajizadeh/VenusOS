@@ -1,13 +1,23 @@
 mod packet;
 mod state;
 
+use core::sync::atomic::{AtomicBool, Ordering};
+
 use packet::MousePacket;
+
+/// The mouse is switched off for now: `init` turns the controller's mouse port off instead of
+/// starting the mouse. Set this to true to use the mouse again.
+pub const MOUSE_ENABLED: bool = false;
+
+/// True once the mouse has been started; bytes that arrive otherwise are dropped.
+static ACTIVE: AtomicBool = AtomicBool::new(false);
 
 const DATA_PORT: u16 = 0x60;
 const STATUS_PORT: u16 = 0x64;
 const CMD_PORT: u16 = 0x64;
 
 const ENABLE_AUX: u8 = 0xA8;
+const DISABLE_AUX: u8 = 0xA7;
 const WRITE_MOUSE: u8 = 0xD4;
 const ENABLE_STREAMING: u8 = 0xF4;
 
@@ -19,6 +29,10 @@ const CONFIG_MOUSE_CLOCK_OFF: u8 = 0x20;
 
 pub fn init() {
     packet::reset();
+    if !MOUSE_ENABLED {
+        disable();
+        return;
+    }
     unsafe {
         wait_input();
         outb(CMD_PORT, ENABLE_AUX);
@@ -43,10 +57,32 @@ pub fn init() {
         wait_output();
         let _ = inb(DATA_PORT);
     }
+    ACTIVE.store(true, Ordering::Release);
+}
+
+/// Turn the mouse port off: no mouse interrupt and no mouse clock, so the mouse sends nothing
+/// and only the keyboard uses the controller.
+fn disable() {
+    unsafe {
+        wait_input();
+        outb(CMD_PORT, DISABLE_AUX);
+        wait_input();
+        outb(CMD_PORT, READ_CONFIG);
+        wait_output();
+        let config = (inb(DATA_PORT) & !CONFIG_MOUSE_IRQ) | CONFIG_MOUSE_CLOCK_OFF;
+        wait_input();
+        outb(CMD_PORT, WRITE_CONFIG);
+        wait_input();
+        outb(DATA_PORT, config);
+    }
+    crate::trace_info!("[MOUSE] mouse is turned off");
 }
 
 /// One byte from the PS/2 controller that belongs to the mouse (see `drivers::ps2`).
 pub fn handle_byte(byte: u8) {
+    if !ACTIVE.load(Ordering::Acquire) {
+        return;
+    }
     if let Some(pkt) = packet::push(byte) {
         handle_packet(pkt);
     }
