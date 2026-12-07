@@ -1,6 +1,7 @@
 use x86_64::instructions::{hlt, port::Port};
 
 pub mod apic;
+pub mod fpu;
 pub mod gdt;
 pub mod idt;
 pub mod interrupts;
@@ -9,7 +10,8 @@ pub mod syscall_entry;
 pub fn init() {
     gdt::init(); // GDT + TSS
     idt::init(); // IDT
-    syscall_entry::init(); // SSE and the `syscall` instruction
+    fpu::init(); // SSE and x87 registers for user programs
+    syscall_entry::init(); // the `syscall` instruction
     interrupts::pic::init();
     apic::local_apic::init();
     apic::ioapic::init();

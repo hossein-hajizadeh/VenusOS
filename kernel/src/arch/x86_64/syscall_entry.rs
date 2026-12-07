@@ -14,7 +14,6 @@
 //! known trap on Intel CPUs. `iretq` is a little slower but simple and safe.
 
 use x86_64::registers::{
-    control::{Cr0, Cr0Flags, Cr4, Cr4Flags},
     model_specific::{Efer, EferFlags, FsBase, LStar, Msr, SFMask},
     rflags::RFlags,
 };
@@ -41,9 +40,8 @@ static mut SYSCALL_USER_RSP: u64 = 0;
 const MSR_STAR: u32 = 0xC000_0081;
 const KERNEL_CODE_SELECTOR: u64 = 0x08; // kernel data 0x10 follows it, as `syscall` needs
 
-/// Switch on SSE and the `syscall` instruction. Called once at boot.
+/// Switch on the `syscall` instruction. Called once at boot.
 pub fn init() {
-    enable_sse();
     unsafe {
         Msr::new(MSR_STAR).write(KERNEL_CODE_SELECTOR << 32);
         LStar::write(VirtAddr::new(syscall_entry_stub as *const () as u64));
@@ -58,24 +56,6 @@ pub fn init() {
         Efer::update(|flags| flags.insert(EferFlags::SYSTEM_CALL_EXTENSIONS));
     }
     trace_info!("[SYSCALL] syscall instruction enabled (Linux system calls for C programs)");
-}
-
-/// C compilers use the SSE registers (xmm0-15) even for plain code such as copying memory, so
-/// user programs need them. The kernel itself is built without SSE.
-///
-/// The registers are not yet saved on a task switch: that is fine while only one user program
-/// runs at a time, which is the case today (the shell waits for it).
-fn enable_sse() {
-    unsafe {
-        Cr0::update(|flags| {
-            flags.remove(Cr0Flags::EMULATE_COPROCESSOR);
-            flags.insert(Cr0Flags::MONITOR_COPROCESSOR);
-        });
-        Cr4::update(|flags| {
-            flags.insert(Cr4Flags::OSFXSR | Cr4Flags::OSXMMEXCPT_ENABLE);
-        });
-        core::arch::asm!("fninit", options(nomem, nostack));
-    }
 }
 
 /// The kernel stack for `syscall` from the task about to run (see [`SYSCALL_KERNEL_RSP`]).

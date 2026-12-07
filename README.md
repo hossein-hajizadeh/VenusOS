@@ -21,6 +21,9 @@ The name is a tribute to my wife, Venus.
 - DMA buffers and MMIO register helpers
 - Preemptive round-robin scheduler with kernel threads
 - User mode (ring 3) processes, `int 0x80` system calls
+- C programs: static musl binaries run unchanged, through the `syscall` instruction and a small
+  set of Linux system calls (terminal, files, memory); see [C programs](#c-programs)
+- A fault in a user program (bad memory access, invalid instruction) ends only that program
 - ELF64 loader and user programs started from the shell with `app list` / `app run <name>`:
   `welcome` is embedded in the kernel, `hello` is loaded by GRUB as a Multiboot2 module and
   `fib` is read from the CD when it is started. The shell waits until the program exits, and
@@ -55,7 +58,7 @@ kernel/
       scheduler/      tasks, run queue, context switch, timer tick
       process/        processes, address spaces, ELF images
       execution/      loading and entering user programs
-      syscall/        system call dispatch
+      syscall/        system call dispatch; linux/ has the Linux calls for C programs
       ipc/, mmio/
     drivers/          serial, keyboard, mouse, timer, PCI, ATA disk, display
     fs/               block devices, mount table, VenusFS
@@ -64,6 +67,7 @@ kernel/
     libs/             trace, syscall wrappers, small utilities
 welcome_app/          user-space programs: `welcome` (embedded in the kernel), `src/bin/hello.rs`
                       (a GRUB module) and `src/bin/fib.rs` (a file in /apps on the CD)
+c_apps/               C programs, built with musl libc (on the apps CD)
 ```
 
 ## Building
@@ -74,6 +78,7 @@ The kernel was developed on Linux. You need:
 - a C compiler for the assembly files (`cc`/`gcc` or `clang`), GNU `ld`, `llvm-objcopy`
 - `grub-mkrescue`, `grub-mkstandalone` and `xorriso` to create the ISO
 - QEMU to run it
+- `musl-gcc` (Debian/Ubuntu: `musl-tools`) for the C programs on the apps CD
 
 ```sh
 rustup toolchain install nightly-2025-12-20 --component rust-src
@@ -147,6 +152,50 @@ A program calls the kernel with `int 0x80`: the number in `rax`, arguments in `r
 
 File paths are the same as in the shell, so a program can read from `/cdrom/...`; CDs are
 read-only (error -30).
+
+## C programs
+
+A C program is built on Linux with musl libc and runs on VenusOS unchanged:
+
+```sh
+musl-gcc -static-pie -O2 -o hello hello.c    # what the Makefile does for c_apps/*.c
+```
+
+The program does not know it is not on Linux. musl's `printf`, `fopen` or `malloc` end in the
+`syscall` instruction with Linux call numbers, and the kernel answers the ones a small program
+needs. So VenusOS has two doors into the kernel, on purpose:
+
+| | `int 0x80` | `syscall` |
+|---|---|---|
+| used by | the Rust programs in `welcome_app` | C programs (musl) |
+| call numbers | VenusOS's own (table above) | Linux's (`write` = 1, `open` = 2, ...) |
+| arguments | `rbx`, `rcx`, `rdx`, `rsi` | `rdi`, `rsi`, `rdx`, `r10`, `r8`, `r9` |
+| how the CPU enters | like an interrupt: kernel stack from the TSS, return frame pushed | jumps to the address in the LSTAR register; the entry stub switches stacks and builds the frame |
+
+`int 0x80` is the simpler one to follow, which is why it stays. The Linux side is in
+`kernel/src/kernel_core/syscall/linux/` and `kernel/src/arch/x86_64/syscall_entry.rs`.
+
+What a C program gets:
+
+- **Terminal**: `write`/`writev` to the screen, `read`/`readv` from the keyboard (a line at a
+  time, as a terminal gives it; Ctrl+C ends the program with code 130), `ioctl(TIOCGWINSZ)`.
+- **Files**: `open`, `openat`, `read`, `write`, `lseek`, `close`, `fstat`, `stat`, `fcntl`,
+  `unlink`, `rename`, with the same paths as the shell. A file is read whole when it is opened
+  and saved whole on every write, because VenusFS works on whole files.
+- **Memory**: `brk` for the heap and anonymous `mmap`/`munmap`, which is what `malloc` uses.
+- **Start and end**: the Linux start-up stack (`argc`, `argv`, the auxiliary vector),
+  `arch_prctl` for the thread pointer, `exit`/`exit_group`.
+
+Any other call returns `-ENOSYS` (libc reports "Function not implemented") and is written to the
+log, so it is easy to see what a program is missing. There is no `fork`/`exec`, no threads, no
+signals and no dynamic linking: the program has to be static.
+
+The SSE and x87 registers that C code uses for `double` and friends are saved and restored for
+each user task on a task switch (`fxsave`/`fxrstor`, `arch/x86_64/fpu.rs`); the kernel itself is
+built without them.
+
+The C programs on the apps CD: `c_hello` (printf and argv), `c_files` (keyboard input and files),
+`c_memory` (malloc, realloc and a 4 MiB block) and `c_float` (double and long double).
 
 ## Running on real hardware
 

@@ -1,4 +1,4 @@
-use crate::kernel_core::process::ProcessHandle;
+use crate::{arch::x86_64::fpu::FpuState, kernel_core::process::ProcessHandle};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TaskState {
@@ -22,6 +22,8 @@ pub struct Task {
     /// The FS segment base of a user task: a C program keeps its thread-local data there
     /// (set with `arch_prctl`). Loaded into the CPU whenever the task is switched in.
     pub fs_base: u64,
+    /// The SSE and x87 registers of a user task while it is not running.
+    pub fpu: FpuState,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

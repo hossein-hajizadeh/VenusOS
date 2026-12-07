@@ -1,3 +1,4 @@
+use crate::arch::x86_64::fpu;
 use crate::kernel_core::process::AddressSpace;
 use crate::kernel_core::scheduler::{TaskState, CURRENT_TASK, NEED_RESCHED, READY_QUEUE, TASKS};
 use x86_64::VirtAddr;
@@ -116,6 +117,14 @@ pub fn block_current_internal(wake_at: Option<u64>) {
 }
 
 pub unsafe fn switch_to(prev: Option<usize>, next: usize) {
+    // The floating point registers of a user program that stops (kernel tasks do not use
+    // them, see arch::x86_64::fpu).
+    if let Some(task) = prev.and_then(|id| TASKS[id].as_mut()) {
+        if task.is_user_mode {
+            fpu::save(&mut task.fpu);
+        }
+    }
+
     let next_stack = {
         let task = TASKS[next].as_mut().expect("next task missing");
         let space = task.process.address_space();
@@ -127,6 +136,7 @@ pub unsafe fn switch_to(prev: Option<usize>, next: usize) {
             crate::arch::x86_64::gdt::set_privilege_stack(VirtAddr::new(task.kernel_stack_top));
             crate::arch::x86_64::syscall_entry::set_kernel_stack(task.kernel_stack_top);
             crate::arch::x86_64::syscall_entry::set_fs_base(task.fs_base);
+            fpu::restore(&task.fpu);
         }
         task.state = TaskState::Running;
         task.wake_tick = None;
