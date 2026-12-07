@@ -63,6 +63,8 @@ const SYS_EXIT: u64 = 60;
 const SYS_KILL: u64 = 62;
 const SYS_UNAME: u64 = 63;
 const SYS_FCNTL: u64 = 72;
+const SYS_TRUNCATE: u64 = 76;
+const SYS_FTRUNCATE: u64 = 77;
 const SYS_GETCWD: u64 = 79;
 const SYS_CHDIR: u64 = 80;
 const SYS_FCHDIR: u64 = 81;
@@ -154,6 +156,8 @@ pub fn handle(number: u64, args: &[u64; 6]) -> i64 {
         SYS_UNLINKAT => files::unlink_at(a0, a1, a2),
         SYS_RENAME => files::rename(a0, a1),
         SYS_GETDENTS64 => files::getdents64(a0, a1, a2),
+        SYS_TRUNCATE => files::truncate(a0, a1),
+        SYS_FTRUNCATE => files::ftruncate(a0, a1),
         SYS_MKDIR => files::mkdir_at(AT_FDCWD, a0),
         SYS_MKDIRAT => files::mkdir_at(a0, a1),
         SYS_RMDIR => files::rmdir(a0),

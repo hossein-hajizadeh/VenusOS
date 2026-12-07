@@ -6,11 +6,9 @@
 //! second number for the same open file, which is how a program sends its output to a file:
 //! `dup2(fd, 1)` and `printf` then writes into the file.
 //!
-//! VenusOS's file systems read and write whole files, not parts of them, so an open file is a
-//! copy in memory: `open` reads the whole file, `read` and `lseek` work on the copy, and every
-//! `write` changes the copy and saves the whole file at once. Nothing is lost if the program
-//! crashes; the price is rewriting the file on each write, which is fine for small files (and
-//! the C library collects output and writes it in pieces of about 1 KiB).
+//! An open file keeps where it is (an `fs::File`) and the position of the next byte. `read`
+//! and `write` go straight to the disk or the CD and touch only the sectors involved; nothing is
+//! kept in memory, so a write is on the disk when the call returns.
 //!
 //! An open folder is a list of names, which `getdents64` hands out (`readdir` in C).
 //!
@@ -69,7 +67,8 @@ enum Target {
 
 struct OpenFile {
     path: String,
-    data: Vec<u8>,
+    /// The file to read and write; `None` for a folder.
+    file: Option<fs::File>,
     /// The next byte to read or write; for a folder, the next name.
     pos: usize,
     /// The `open` flags (access mode and O_APPEND), for `fcntl(F_GETFL)`.
@@ -168,7 +167,7 @@ pub fn open_at(dirfd: u64, path: u64, flags: u64) -> SysResult<i64> {
     let writable = flags & O_ACCMODE != O_RDONLY;
 
     let mut names = None;
-    let mut data = Vec::new();
+    let mut found = None;
     if fs::is_dir(&path) {
         if writable || flags & O_CREAT != 0 {
             return Err(EISDIR);
@@ -176,7 +175,7 @@ pub fn open_at(dirfd: u64, path: u64, flags: u64) -> SysResult<i64> {
         names = Some(folder_names(&path)?);
     } else {
         if flags & O_DIRECTORY != 0 {
-            return Err(if fs::read_file(&path).is_ok() {
+            return Err(if fs::open(&path).is_ok() {
                 ENOTDIR
             } else {
                 ENOENT
@@ -185,24 +184,24 @@ pub fn open_at(dirfd: u64, path: u64, flags: u64) -> SysResult<i64> {
         if on_cd && (writable || flags & (O_CREAT | O_TRUNC) != 0) {
             return Err(EROFS);
         }
-        data = match fs::read_file(&path) {
+        let file = match fs::open(&path) {
             Ok(_) if flags & O_CREAT != 0 && flags & O_EXCL != 0 => return Err(EEXIST),
-            Ok(data) => data,
+            Ok(file) => file,
             Err(err) if is_not_found(&err) && flags & O_CREAT != 0 => {
                 fs::write_file(&path, &[]).map_err(errno)?;
-                Vec::new()
+                fs::open(&path).map_err(errno)?
             }
             Err(err) => return Err(errno(err)),
         };
-        if writable && flags & O_TRUNC != 0 && !data.is_empty() {
-            data.clear();
-            fs::write_file(&path, &data).map_err(errno)?;
+        if writable && flags & O_TRUNC != 0 {
+            file.set_length(0).map_err(errno)?;
         }
+        found = Some(file);
     }
 
     let file = OpenFile {
         path,
-        data,
+        file: found,
         pos: 0,
         flags: flags & (O_ACCMODE | O_APPEND),
         on_cd,
@@ -298,10 +297,9 @@ pub fn read(fd: u64, out: &mut [u8]) -> SysResult<usize> {
         if !file.readable() {
             return Err(EBADF);
         }
-        let start = file.pos.min(file.data.len());
-        let n = out.len().min(file.data.len() - start);
-        out[..n].copy_from_slice(&file.data[start..start + n]);
-        file.pos = start + n;
+        let contents = file.file.as_ref().ok_or(EISDIR)?;
+        let n = contents.read_at(file.pos as u64, out).map_err(errno)?;
+        file.pos += n;
         Ok(n)
     })
 }
@@ -319,16 +317,13 @@ pub fn write(fd: u64, data: &[u8]) -> SysResult<usize> {
         if !file.writable() {
             return Err(EBADF);
         }
+        let contents = file.file.as_ref().ok_or(EISDIR)?;
         if file.flags & O_APPEND != 0 {
-            file.pos = file.data.len();
+            file.pos = contents.size().map_err(errno)? as usize;
         }
-        let end = file.pos + data.len();
-        if end > file.data.len() {
-            file.data.resize(end, 0); // a gap after an lseek past the end reads as zeros
-        }
-        file.data[file.pos..end].copy_from_slice(data);
-        file.pos = end;
-        fs::write_file(&file.path, &file.data).map_err(errno)?;
+        // A gap after an lseek past the end reads as zeros.
+        contents.write_at(file.pos as u64, data).map_err(errno)?;
+        file.pos += data.len();
         Ok(data.len())
     })
 }
@@ -338,9 +333,10 @@ pub fn write(fd: u64, data: &[u8]) -> SysResult<usize> {
 pub fn lseek(fd: u64, offset: i64, whence: u64) -> SysResult<i64> {
     // A terminal has no position.
     with_file(fd, Err(ESPIPE), |file| {
-        let end = match &file.names {
-            Some(names) => names.len(),
-            None => file.data.len(),
+        let end = match (&file.names, &file.file) {
+            (Some(names), _) => names.len() as u64,
+            (None, Some(contents)) => contents.size().map_err(errno)?,
+            (None, None) => 0,
         };
         let base = match whence {
             SEEK_SET => 0,
@@ -397,7 +393,11 @@ pub fn fstat(fd: u64, stat: u64) -> SysResult<i64> {
             return Ok((S_IFDIR | 0o755, 0));
         }
         let mode = if file.on_cd { 0o444 } else { 0o644 };
-        Ok((S_IFREG | mode, file.data.len() as u64))
+        let size = match &file.file {
+            Some(contents) => contents.size().map_err(errno)?,
+            None => 0,
+        };
+        Ok((S_IFREG | mode, size))
     })?;
     write_stat(stat, mode, size)
 }
@@ -412,13 +412,13 @@ pub fn stat_at(dirfd: u64, path: u64, stat: u64, flags: u64) -> SysResult<i64> {
     if fs::is_dir(&path) {
         return write_stat(stat, S_IFDIR | 0o755, 0);
     }
-    let data = fs::read_file(&path).map_err(errno)?;
+    let size = fs::file_size(&path).map_err(errno)?;
     let mode = if fs::cdrom_path(&path).is_some() {
         0o444
     } else {
         0o644
     };
-    write_stat(stat, S_IFREG | mode, data.len() as u64)
+    write_stat(stat, S_IFREG | mode, size)
 }
 
 /// Fill a Linux x86_64 `struct stat` (144 bytes). Only the fields that mean something here
@@ -440,11 +440,35 @@ fn write_stat(addr: u64, mode: u32, size: u64) -> SysResult<i64> {
 pub fn access_at(dirfd: u64, path: u64, mode: u64) -> SysResult<i64> {
     let path = path_at(dirfd, user::path(path)?)?;
     if !fs::is_dir(&path) {
-        fs::read_file(&path).map_err(errno)?;
+        fs::file_size(&path).map_err(errno)?;
     }
     if mode & W_OK != 0 && fs::cdrom_path(&path).is_some() {
         return Err(EROFS);
     }
+    Ok(0)
+}
+
+/// `ftruncate(fd, length)`: cut an open file to `length` bytes, or add zeros up to it.
+pub fn ftruncate(fd: u64, length: u64) -> SysResult<i64> {
+    with_file(fd, Err(EINVAL), |file| {
+        if !file.writable() {
+            return Err(EINVAL);
+        }
+        let contents = file.file.as_ref().ok_or(EISDIR)?;
+        contents.set_length(length).map_err(errno)?;
+        Ok(0)
+    })
+}
+
+/// `truncate(path, length)`: the same for a file by name.
+pub fn truncate(path: u64, length: u64) -> SysResult<i64> {
+    let path = path_at(AT_FDCWD, user::path(path)?)?;
+    if fs::is_dir(&path) {
+        return Err(EISDIR);
+    }
+    fs::open(&path)
+        .and_then(|file| file.set_length(length))
+        .map_err(errno)?;
     Ok(0)
 }
 
@@ -519,7 +543,7 @@ pub fn rmdir(path: u64) -> SysResult<i64> {
 pub fn chdir(path: u64) -> SysResult<i64> {
     let path = path_at(AT_FDCWD, user::path(path)?)?;
     if !fs::is_dir(&path) {
-        return Err(if fs::read_file(&path).is_ok() {
+        return Err(if fs::open(&path).is_ok() {
             ENOTDIR
         } else {
             ENOENT

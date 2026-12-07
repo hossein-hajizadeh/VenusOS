@@ -19,7 +19,7 @@ APPS_CD_APPS = primes calc
 # C programs (c_apps/<name>.c), built with musl libc and also put on the apps CD. They are
 # position-independent (-static-pie): the kernel places them at 0x8000400000, and musl's
 # startup code fixes up its own pointers. They talk to the kernel through Linux system calls.
-C_APPS       = c_hello c_files c_memory c_float c_names c_dirs c_clock c_snake
+C_APPS       = c_hello c_files c_memory c_float c_names c_dirs c_clock c_snake c_bigfile
 MUSL_CC     ?= musl-gcc
 C_APP_FLAGS  = -static-pie -O2 -Wall -s
 C_APP_ELFS   = $(patsubst %,$(BUILD_DIR)/c_apps/%,$(C_APPS))

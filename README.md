@@ -31,7 +31,9 @@ The name is a tribute to my wife, Venus.
   the keyboard belongs to the program meanwhile
 - PCI enumeration, ATA PIO disk driver, ATAPI CD-ROM driver
 - VenusFS: a small custom filesystem on the disk: 512 files, 48-character names, folders as name
-  prefixes, free space reused; `fs copy`, `fs move`, `fs rename`, `fs delete`, `fs mkdir`,
+  prefixes, each file one run of sectors, free space reused. Programs read and write parts of a
+  file sector by sector; a file that outgrows its run takes the free sectors after it or moves,
+  and gets twice the room it needs. `fs copy`, `fs move`, `fs rename`, `fs delete`, `fs mkdir`,
   `fs rmdir`
 - Read-only ISO9660 (with Rock Ridge names) for CDs; one path namespace: `/cdrom0/...`,
   `/cdrom1/...` are the CD drives (`/cdrom` is short for `/cdrom0`), every other path is the disk
@@ -194,8 +196,9 @@ What a C program gets:
   understands the escape sequences that move the cursor and clear (`ESC[row;colH`, `ESC[2J`,
   `ESC[K`, ...); `ioctl` gives the window size.
 - **Files**: `open`, `openat`, `read`, `write`, `lseek`, `close`, `fstat`, `stat`, `fcntl`,
-  `access`, `unlink`, `rename`, with the same paths as the shell. A file is read whole when it is
-  opened and saved whole on every write, because VenusFS works on whole files. `dup`/`dup2`
+  `access`, `unlink`, `rename`, `truncate`/`ftruncate`, with the same paths as the shell. `read`
+  and `write` go straight to the disk or the CD and touch only the sectors involved, so a write
+  is on the disk when the call returns and a big file is never held in memory. `dup`/`dup2`
   give a second number for an open file, so `dup2(file, 1)` sends `printf` into the file.
 - **Folders**: `opendir`/`readdir` (`getdents64`), `mkdir`, `rmdir`, and a current folder per
   process (`chdir`, `getcwd`) that relative paths start from. VenusFS has no folder entries (a
@@ -226,7 +229,8 @@ built without them.
 The C programs on the apps CD: `c_hello` (printf and argv), `c_files` (keyboard input and files),
 `c_memory` (malloc, realloc and a 4 MiB block), `c_float` (double and long double) and
 `c_names` (asks for a name and appends it to `/names.txt`), `c_dirs` (folders, the current
-folder, `dup2` and `uname`), `c_clock` (the date, `sleep` and `usleep`) and `c_snake` (a snake
+folder, `dup2` and `uname`), `c_clock` (the date, `sleep` and `usleep`), `c_bigfile` (many small writes, `lseek`, `O_APPEND`,
+`ftruncate` and a file that has to move on the disk) and `c_snake` (a snake
 game: raw keyboard and cursor movement); and in C++, `cpp_hello`
 (`std::cout`, `std::string`, `std::vector`, a class and `std::getline`).
 
