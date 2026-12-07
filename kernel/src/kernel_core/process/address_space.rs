@@ -55,6 +55,24 @@ impl AddressSpace {
         Ok(Self { root: frame })
     }
 
+    /// Give back every frame this address space owns: the pages mapped for the program, the
+    /// page tables under the PML4 entries it created (those are marked USER_ACCESSIBLE), and the
+    /// PML4 itself. Entries copied from the kernel are shared and stay untouched.
+    ///
+    /// # Safety
+    /// The address space must not be active (CR3) and must not be used afterwards.
+    pub unsafe fn free(self) -> usize {
+        let pml4 = &*pml4_ptr(self.root);
+        let mut freed = 0;
+        for entry in pml4.iter().take(KERNEL_PML4_BASE) {
+            if !entry.is_unused() && entry.flags().contains(PageTableFlags::USER_ACCESSIBLE) {
+                freed += free_table(PhysFrame::containing_address(entry.addr()), 3);
+            }
+        }
+        mem::free_frame(self.root);
+        freed + 1
+    }
+
     pub fn cr3_frame(&self) -> PhysFrame {
         self.root
     }
@@ -127,6 +145,25 @@ unsafe fn active_root_table() -> &'static PageTable {
 fn active_cr3_frame() -> PhysFrame {
     let (frame, _) = Cr3::read();
     frame
+}
+
+/// Free a page table and everything below it. `level` 3 is a PDPT, 1 a page table whose
+/// entries are the program's pages. User space only uses 4 KiB pages, so there are no huge
+/// pages to handle.
+unsafe fn free_table(frame: PhysFrame, level: u8) -> usize {
+    let table = &*pml4_ptr(frame);
+    let mut freed = 0;
+    for entry in table.iter().filter(|e| !e.is_unused()) {
+        let child = PhysFrame::containing_address(entry.addr());
+        if level > 1 {
+            freed += free_table(child, level - 1);
+        } else {
+            mem::free_frame(child);
+            freed += 1;
+        }
+    }
+    mem::free_frame(frame);
+    freed + 1
 }
 
 fn pml4_ptr(frame: PhysFrame) -> *mut PageTable {

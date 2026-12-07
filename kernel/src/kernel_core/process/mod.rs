@@ -309,7 +309,8 @@ pub fn process_exit(exit_code: i32) -> ! {
         crate::trace_error!("[PROCESS] Failed to update process state: {:?}", err);
     }
 
-    // Clean up process resources
+    // From here on the process must not be scheduled again: its page tables are about to go.
+    x86_64::instructions::interrupts::disable();
     cleanup_process_resources(current_process.id());
 
     // Notify scheduler that this process has finished
@@ -326,21 +327,33 @@ fn cleanup_process_resources(process_id: ProcessId) {
         );
     }
 
-    // TODO: Add more cleanup when we have file descriptors, IPC, etc.
+    // The process table has a fixed number of slots; free this one for the next program.
+    if let Err(err) = remove_process(process_id) {
+        crate::trace_warn!(
+            "[PROCESS] Failed to remove process {}: {:?}",
+            process_id.raw(),
+            err
+        );
+    }
 }
 
 fn cleanup_address_space(process_id: ProcessId) -> Result<(), ProcessError> {
-    let table = PROCESS_TABLE.lock();
-    for record in table.iter().flatten() {
-        if record.id == process_id {
-            // For now, we don't have a way to free the page table frames
-            crate::trace_info!(
-                "[PROCESS] Cleaning up address space for process {}",
-                process_id.raw()
-            );
-            break;
-        }
+    let space = lookup(process_id)
+        .map(|record| record.address_space)
+        .ok_or(ProcessError::ProcessNotFound)?;
+    // We are still running on this process's page tables; switch to the kernel's before
+    // freeing them.
+    let kernel_space = kernel_process().address_space();
+    let (_, flags) = Cr3::read();
+    unsafe {
+        Cr3::write(kernel_space.cr3_frame(), flags);
     }
+    let freed = unsafe { space.free() };
+    crate::trace_info!(
+        "[PROCESS] Freed {} frames of process {}",
+        freed,
+        process_id.raw()
+    );
     Ok(())
 }
 
@@ -396,3 +409,4 @@ pub fn kill_process(pid: u16) -> Result<(), ProcessError> {
     }
     Err(ProcessError::ProcessNotFound)
 }
+

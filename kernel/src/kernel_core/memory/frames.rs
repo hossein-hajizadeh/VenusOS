@@ -30,6 +30,10 @@ pub fn allocate_frame() -> Option<PhysFrame> {
     FRAME_ALLOCATOR.lock().allocate_frame()
 }
 
+pub fn free_frame(frame: PhysFrame) {
+    FRAME_ALLOCATOR.lock().free_frame(frame);
+}
+
 pub fn remaining_frames() -> u64 {
     FRAME_ALLOCATOR.lock().remaining_frames()
 }
@@ -226,7 +230,6 @@ impl BitmapFrameAllocator {
         }
     }
 
-    #[allow(dead_code)] // not called yet
     pub fn free_frame(&mut self, frame: PhysFrame) {
         self.free_frames(frame, 1);
     }
