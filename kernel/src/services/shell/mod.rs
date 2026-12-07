@@ -1,5 +1,7 @@
 use crate::services::console;
-use crate::{arch, kernel_core::scheduler, services::console::ConsoleClient, trace_info};
+use crate::{
+    arch, kernel_core::scheduler, services::console::ConsoleClient, trace_debug, trace_info,
+};
 use alloc::string::String;
 use core::str;
 use spin::{Mutex, Once};
@@ -106,12 +108,12 @@ pub fn start() {
         if command.is_empty() {
             continue;
         }
-        trace_info!("[SHELL] command: {} Start", command);
+        trace_debug!("[SHELL] command: {} Start", command);
 
         handle_command(command, &console);
         console::push_history(command);
 
-        trace_info!("[SHELL] command: {} End", command);
+        trace_debug!("[SHELL] command: {} End", command);
         scheduler::maybe_yield();
     }
 }
