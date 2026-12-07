@@ -61,7 +61,7 @@ pub(super) fn write_char_at(row: usize, col: usize, ch: char) {
 }
 
 pub(super) fn blink() {
-    console::with_console(|c| c.blink());
+    console::blink();
 }
 
 pub(super) fn show_cursor() {

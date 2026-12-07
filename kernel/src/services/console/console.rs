@@ -75,20 +75,34 @@ fn console_height() -> usize {
 
 // LOCKING
 
+/// A short busy-wait pause. It does not touch the console, so it takes no lock.
+pub(super) fn blink() {
+    for _ in 0..5_000_000 {
+        unsafe { asm!("nop") };
+    }
+}
+
+/// Run `f` with the console locked.
+///
+/// The lock is also taken from interrupt handlers (the mouse draws its cursor). Interrupts stay
+/// off while it is held: if an interrupt arrived while a thread holds the lock, its handler
+/// would spin forever, because the thread cannot release the lock until the handler returns.
 pub(super) fn with_console<F, R>(f: F) -> R
 where
     F: FnOnce(&mut Console) -> R,
 {
-    while LOCK
-        .compare_exchange(false, true, Ordering::Acquire, Ordering::Relaxed)
-        .is_err()
-    {
-        spin_loop();
-    }
+    x86_64::instructions::interrupts::without_interrupts(|| {
+        while LOCK
+            .compare_exchange(false, true, Ordering::Acquire, Ordering::Relaxed)
+            .is_err()
+        {
+            spin_loop();
+        }
 
-    let res = f(unsafe { &mut CONSOLE });
-    LOCK.store(false, Ordering::Release);
-    res
+        let res = f(unsafe { &mut CONSOLE });
+        LOCK.store(false, Ordering::Release);
+        res
+    })
 }
 
 static LOCK: AtomicBool = AtomicBool::new(false);
@@ -292,12 +306,6 @@ impl Console {
             return b' ';
         }
         self.screen[row][col]
-    }
-
-    pub(super) fn blink(&mut self) {
-        for _ in 0..5_000_000 {
-            unsafe { asm!("nop") };
-        }
     }
 
     pub(super) fn invert_cell(&mut self, row: usize, col: usize) {
