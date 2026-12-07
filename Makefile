@@ -27,10 +27,10 @@ ENTRY_OBJS   = $(patsubst kernel/src/arch/x86_64/%.S,$(BUILD_DIR)/arch/%.o,$(ENT
 all: iso
 
 build: $(WELCOME_APP_ELF)
-	CARGO_TARGET_DIR=$(BUILD_DIR) cargo +nightly build --release -Z build-std=core,alloc,compiler_builtins --target $(TARGET_TRIPLE)
+	CARGO_TARGET_DIR=$(BUILD_DIR) cargo build --release -Z build-std=core,alloc,compiler_builtins --target $(TARGET_TRIPLE)
 
 err: $(WELCOME_APP_ELF)
-	CARGO_TARGET_DIR=$(BUILD_DIR) RUSTFLAGS="-A warnings" cargo +nightly build --release -Z build-std=core,alloc,compiler_builtins --target $(TARGET_TRIPLE)
+	CARGO_TARGET_DIR=$(BUILD_DIR) RUSTFLAGS="-A warnings" cargo build --release -Z build-std=core,alloc,compiler_builtins --target $(TARGET_TRIPLE)
 
 
 $(BUILD_DIR)/boot/%.o: kernel/src/boot/%.S
@@ -102,7 +102,7 @@ $(DISK_IMG):
 	qemu-img create -f raw $(DISK_IMG) $(DISK_SIZE)
 
 $(WELCOME_APP_ELF):
-	cd welcome_app && cargo +nightly build --release
+	cd welcome_app && cargo build --release
 
 clean:
 	cargo clean
