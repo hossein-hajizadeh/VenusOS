@@ -42,10 +42,7 @@ impl Clone for FsVolumeContext {
     }
 }
 pub struct ResolvedPath {
-    pub mounted: FsVolumeContext,
     pub mounted_index: usize,
-    #[allow(dead_code)] // kept for debugging
-    pub prefix: &'static str,
     pub relative_path: String,
 }
 

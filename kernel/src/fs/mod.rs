@@ -65,6 +65,70 @@ pub fn read_file(path: &str) -> Result<Vec<u8>, Error> {
     }
 }
 
+/// A file found once by [`open`], to read or write parts of it.
+///
+/// A file on the disk is kept by its path, so it follows the directory table (a file that is
+/// written may move on the disk). A file on a CD cannot change, so its place is kept.
+pub enum File {
+    Disk(String),
+    Cdrom { drive: usize, lba: u32, size: u32 },
+}
+
+/// Find a file to read or write parts of it.
+pub fn open(path: &str) -> Result<File, Error> {
+    match cdrom_path(path) {
+        Some((drive, cd)) => {
+            let (lba, size) = iso9660::locate_file(drive, cd).map_err(Error::Cdrom)?;
+            Ok(File::Cdrom { drive, lba, size })
+        }
+        None => {
+            venusfs::file_size(path).map_err(Error::Disk)?;
+            Ok(File::Disk(String::from(path)))
+        }
+    }
+}
+
+impl File {
+    /// The length in bytes.
+    pub fn size(&self) -> Result<u64, Error> {
+        match self {
+            File::Disk(path) => Ok(venusfs::file_size(path).map_err(Error::Disk)? as u64),
+            File::Cdrom { size, .. } => Ok(*size as u64),
+        }
+    }
+
+    /// Read up to `out.len()` bytes from `offset`; returns how many (0 at the end).
+    pub fn read_at(&self, offset: u64, out: &mut [u8]) -> Result<usize, Error> {
+        match self {
+            File::Disk(path) => venusfs::read_at(path, offset, out).map_err(Error::Disk),
+            File::Cdrom { drive, lba, size } => {
+                iso9660::read_at(*drive, *lba, *size, offset, out).map_err(Error::Cdrom)
+            }
+        }
+    }
+
+    /// Write `data` at `offset`; the file grows if needed.
+    pub fn write_at(&self, offset: u64, data: &[u8]) -> Result<(), Error> {
+        match self {
+            File::Disk(path) => venusfs::write_at(path, offset, data).map_err(Error::Disk),
+            File::Cdrom { .. } => Err(Error::ReadOnly),
+        }
+    }
+
+    /// Cut the file to `length` bytes, or add zeros up to it.
+    pub fn set_length(&self, length: u64) -> Result<(), Error> {
+        match self {
+            File::Disk(path) => venusfs::set_length(path, length).map_err(Error::Disk),
+            File::Cdrom { .. } => Err(Error::ReadOnly),
+        }
+    }
+}
+
+/// The length of a file in bytes, without reading it.
+pub fn file_size(path: &str) -> Result<u64, Error> {
+    open(path)?.size()
+}
+
 /// List a folder on a CD or on the disk.
 pub fn list_dir(path: &str) -> Result<Vec<Entry>, Error> {
     if let Some((drive, cd)) = cdrom_path(path) {

@@ -6,15 +6,12 @@
 //!   sector count, length in bytes, flags;
 //! - after that: file data, each file in one run of consecutive sectors.
 //!
+//! Whole files are read and written here; `io.rs` reads and writes parts of a file.
+//!
 //! There are no directory objects. A folder is a name prefix: the file "apps/fib.elf" is
 //! listed as "fib.elf" in the folder "apps", and the folder exists while a file is in it.
 
-use alloc::{
-    format,
-    string::{String, ToString},
-    vec,
-    vec::Vec,
-};
+use alloc::{format, string::String, vec, vec::Vec};
 
 use crate::{
     fs::{
@@ -42,7 +39,9 @@ use types::{DirEntry, FsVolumeContext, ResolvedPath};
 
 mod directory;
 mod format;
+mod io;
 use format::{flush_superblock, format_mounted_device, load_superblock};
+pub use io::{file_size, read_at, set_length, write_at};
 
 static MOUNTED_DEVICES: RwLock<Vec<FsVolumeContext>> = RwLock::new(Vec::new());
 
@@ -212,31 +211,10 @@ fn allocate(mounted: &FsVolumeContext, needed: u32, skip: Option<usize>) -> Resu
 }
 
 pub fn read_file(name: &str, out: &mut Vec<u8>) -> Result<(), FsError> {
-    let resolved = resolve_path(name)?;
-    if !resolved.mounted.is_valid_format {
-        return Err(FsError::InvalidFileSystem);
-    }
-    let entry = resolved
-        .mounted
-        .directory
-        .find_entry(&resolved.relative_path)?;
     out.clear();
-    out.reserve(entry.length as usize);
-    let mut sector = vec![0u8; resolved.mounted.block_size];
-    let mut remaining = entry.length as usize;
-    for offset in 0..entry.sectors {
-        read_block(
-            resolved.mounted.device,
-            entry.start_lba + offset,
-            &mut sector,
-        )?;
-        if remaining == 0 {
-            break;
-        }
-        let take = remaining.min(resolved.mounted.block_size);
-        out.extend_from_slice(&sector[..take]);
-        remaining -= take;
-    }
+    out.resize(file_size(name)? as usize, 0);
+    let n = read_at(name, 0, out)?;
+    out.truncate(n);
     Ok(())
 }
 
@@ -351,41 +329,12 @@ pub(super) fn strip_prefix<'a>(full: &'a str, prefix: &str) -> &'a str {
     rest.strip_prefix('/').unwrap_or(rest)
 }
 
-fn locate_mounted_device(normalized_path: &str) -> Result<(usize, FsVolumeContext), FsError> {
-    let mounts = MOUNTED_DEVICES.read();
-
-    mounts
-        .iter()
-        .enumerate()
-        .filter(|(_, m)| normalized_path.starts_with(m.prefix))
-        .max_by_key(|(_, m)| m.prefix.len())
-        .map(|(idx, m)| (idx, m.clone()))
-        .ok_or(FsError::NotFound)
-}
-
+/// The mount a path is on and the name stored on that disk.
 pub fn resolve_path(path: &str) -> Result<ResolvedPath, FsError> {
-    let (normalized_path, is_absolute) = normalize_path(path);
-
-    let (mounted_index, mount) = locate_mounted_device(normalized_path)?;
-    if !mount.is_valid_format {
-        return Err(FsError::InvalidFileSystem);
-    }
-
-    let prefix = mount.prefix;
-    let relative_path = if is_absolute {
-        strip_prefix(path, prefix)
-    } else {
-        path
-    };
-    if relative_path.is_empty() {
-        return Err(FsError::InvalidPath);
-    }
-
+    let (mounted_index, relative_path) = io::locate(path)?;
     Ok(ResolvedPath {
-        mounted: mount,
         mounted_index,
-        prefix,
-        relative_path: relative_path.to_string(),
+        relative_path,
     })
 }
 

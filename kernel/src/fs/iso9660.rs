@@ -67,6 +67,42 @@ pub fn read_file(drive: usize, path: &str) -> Result<Vec<u8>, IsoError> {
     Ok(data)
 }
 
+/// Find a file once, for reading parts of it later with [`read_at`]: its first sector and its
+/// length. A file on a CD is one run of consecutive sectors.
+pub fn locate_file(drive: usize, path: &str) -> Result<(u32, u32), IsoError> {
+    let file = lookup(drive, path)?;
+    if file.is_dir {
+        return Err(IsoError::IsADirectory);
+    }
+    Ok((file.lba, file.size))
+}
+
+/// Read up to `out.len()` bytes from `offset` of the file that starts at sector `lba` and is
+/// `size` bytes long; returns how many (0 at the end). Only the sectors needed are read.
+pub fn read_at(
+    drive: usize,
+    lba: u32,
+    size: u32,
+    offset: u64,
+    out: &mut [u8],
+) -> Result<usize, IsoError> {
+    if offset >= size as u64 {
+        return Ok(0);
+    }
+    let n = out.len().min((size as u64 - offset) as usize);
+    let mut sector = vec![0u8; CD_SECTOR_SIZE];
+    let mut done = 0;
+    while done < n {
+        let pos = offset as usize + done;
+        let within = pos % CD_SECTOR_SIZE;
+        let take = (CD_SECTOR_SIZE - within).min(n - done);
+        read_sector(drive, lba + (pos / CD_SECTOR_SIZE) as u32, &mut sector)?;
+        out[done..done + take].copy_from_slice(&sector[within..within + take]);
+        done += take;
+    }
+    Ok(n)
+}
+
 /// Walk the path from the root directory. Names are compared without case, because a CD
 /// without Rock Ridge only has upper-case names.
 fn lookup(drive: usize, path: &str) -> Result<DirEntry, IsoError> {

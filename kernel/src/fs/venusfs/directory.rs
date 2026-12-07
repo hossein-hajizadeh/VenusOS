@@ -73,35 +73,40 @@ impl DirectoryTable {
     }
 
     pub(super) fn flush(&self, device: &dyn BlockDevice) -> Result<(), FsError> {
+        for i in 0..DIR_SECTORS {
+            self.flush_sector(device, i)?;
+        }
+        Ok(())
+    }
+
+    /// Write back only the sector that holds entry `idx`: one sector instead of the whole
+    /// table, when a single file changed.
+    pub(super) fn flush_entry(&self, device: &dyn BlockDevice, idx: usize) -> Result<(), FsError> {
+        self.flush_sector(device, idx * ENTRY_SIZE / self.block_size.max(1))
+    }
+
+    fn flush_sector(&self, device: &dyn BlockDevice, sector_index: usize) -> Result<(), FsError> {
         if self.block_size == 0 || self.block_size % ENTRY_SIZE != 0 {
             return Err(FsError::UnsupportedBlockSize);
         }
-        let dir_buffer_len = DIR_SECTORS * self.block_size;
-        let mut buffer = vec![0u8; dir_buffer_len];
-        for (idx, entry) in self.entries().iter().enumerate() {
-            let base = idx * ENTRY_SIZE;
-            if base + ENTRY_SIZE > buffer.len() {
-                break;
-            }
-            buffer[base..base + NAME_LEN].copy_from_slice(&entry.name);
-            buffer[base + NAME_LEN..base + NAME_LEN + 4]
+        let per_sector = self.block_size / ENTRY_SIZE;
+        let mut sector = vec![0u8; self.block_size];
+        let first = sector_index * per_sector;
+        for (i, entry) in self.entries.iter().skip(first).take(per_sector).enumerate() {
+            let base = i * ENTRY_SIZE;
+            sector[base..base + NAME_LEN].copy_from_slice(&entry.name);
+            sector[base + NAME_LEN..base + NAME_LEN + 4]
                 .copy_from_slice(&entry.start_lba.to_le_bytes());
-            buffer[base + NAME_LEN + 4..base + NAME_LEN + 8]
+            sector[base + NAME_LEN + 4..base + NAME_LEN + 8]
                 .copy_from_slice(&entry.sectors.to_le_bytes());
-            buffer[base + NAME_LEN + 8..base + NAME_LEN + 12]
+            sector[base + NAME_LEN + 8..base + NAME_LEN + 12]
                 .copy_from_slice(&entry.length.to_le_bytes());
-            buffer[base + NAME_LEN + 12..base + NAME_LEN + 16]
+            sector[base + NAME_LEN + 12..base + NAME_LEN + 16]
                 .copy_from_slice(&entry.flags.to_le_bytes());
         }
-
-        for i in 0..DIR_SECTORS {
-            let start = i * self.block_size;
-            let sector = &buffer[start..start + self.block_size];
-            device
-                .write_block(DIR_START_LBA + i as u32, sector)
-                .map_err(FsError::from)?;
-        }
-        Ok(())
+        device
+            .write_block(DIR_START_LBA + sector_index as u32, &sector)
+            .map_err(FsError::from)
     }
 
     pub(super) fn find_entry(&self, name: &str) -> Result<DirEntry, FsError> {
