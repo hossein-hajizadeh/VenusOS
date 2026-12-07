@@ -19,6 +19,9 @@ pub struct Task {
     pub wake_tick: Option<u64>,
     pub process: ProcessHandle,
     pub is_user_mode: bool,
+    /// The FS segment base of a user task: a C program keeps its thread-local data there
+    /// (set with `arch_prctl`). Loaded into the CPU whenever the task is switched in.
+    pub fs_base: u64,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

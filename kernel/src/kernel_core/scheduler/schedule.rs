@@ -121,7 +121,12 @@ pub unsafe fn switch_to(prev: Option<usize>, next: usize) {
         let space = task.process.address_space();
         activate_address_space(space);
         if task.is_user_mode {
+            // Both ways into the kernel from user mode start on this task's kernel stack:
+            // an interrupt or `int 0x80` through the TSS, the `syscall` instruction through
+            // the stack pointer its entry stub loads.
             crate::arch::x86_64::gdt::set_privilege_stack(VirtAddr::new(task.kernel_stack_top));
+            crate::arch::x86_64::syscall_entry::set_kernel_stack(task.kernel_stack_top);
+            crate::arch::x86_64::syscall_entry::set_fs_base(task.fs_base);
         }
         task.state = TaskState::Running;
         task.wake_tick = None;

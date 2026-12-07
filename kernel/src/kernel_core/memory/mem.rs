@@ -12,7 +12,7 @@ use super::{align_up, frames, heap, paging};
 use x86_64::structures::paging::PageSize;
 
 pub use frames::{allocate_frame, free_frame, remaining_frames, zero_frame};
-pub use paging::{map_frame_in_space, map_page, translate, unmap_page};
+pub use paging::{map_frame_in_space, map_page, translate, translate_in_space, unmap_page};
 #[derive(Debug)]
 pub enum VmError {
     NotInitialized,

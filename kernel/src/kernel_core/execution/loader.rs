@@ -37,7 +37,15 @@ const USER_LOAD_END: u64 = DEFAULT_USER_STACK_TOP - DEFAULT_USER_STACK_SIZE;
 pub struct ElfLoadResult {
     /// Virtual entry point of the loaded binary.
     pub entry: VirtAddr,
+    /// Where the program headers are in the program's memory, if a segment holds them. A C
+    /// program reads them at startup (auxv `AT_PHDR`) to find its own load address.
+    pub program_headers: Option<u64>,
+    /// Number of program headers (auxv `AT_PHNUM`).
+    pub program_header_count: u16,
 }
+
+/// Size of one program header (auxv `AT_PHENT`).
+pub const PROGRAM_HEADER_ENTRY_SIZE: u64 = PROGRAM_HEADER_SIZE as u64;
 
 /// Possible failures while parsing or mapping an ELF image.
 #[derive(Debug)]
@@ -97,6 +105,7 @@ pub fn load_elf_image(space: &AddressSpace, image: &[u8]) -> Result<ElfLoadResul
         header.program_header_count
     );
 
+    let mut program_headers = None;
     for header_result in header.program_headers(image)? {
         let mut ph = header_result?;
         if ph.kind != PT_LOAD {
@@ -107,10 +116,17 @@ pub fn load_elf_image(space: &AddressSpace, image: &[u8]) -> Result<ElfLoadResul
             .checked_add(base)
             .ok_or(ElfLoadError::AddressOverflow)?;
         map_segment(space, image, &ph)?;
+        // The segment that holds the program headers in the file also holds them in memory.
+        let phoff = header.program_header_offset;
+        if phoff >= ph.offset && phoff < ph.offset + ph.file_size {
+            program_headers = Some(ph.virt_addr + (phoff - ph.offset));
+        }
     }
 
     Ok(ElfLoadResult {
         entry: VirtAddr::new(entry),
+        program_headers,
+        program_header_count: header.program_header_count,
     })
 }
 

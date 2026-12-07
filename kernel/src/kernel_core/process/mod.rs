@@ -13,7 +13,7 @@ pub mod user_processes_test;
 
 use crate::kernel_core::scheduler::{self, TaskId};
 pub use address_space::{
-    AddressSpace, DEFAULT_USER_STACK_SIZE, DEFAULT_USER_STACK_TOP, USER_VIRT_BASE,
+    AddressSpace, AddressSpaceError, DEFAULT_USER_STACK_SIZE, DEFAULT_USER_STACK_TOP, USER_VIRT_BASE, USER_VIRT_END,
 };
 pub use types::{ExitStatus, ProcessError, ProcessId, ProcessInfo, ProcessState};
 
@@ -172,8 +172,12 @@ pub struct LoadedUserProcess {
 }
 
 /// Create a new user process by loading a 64-bit ELF image into a fresh address space.
-pub fn create_user_process_from_elf(image: &[u8]) -> Result<LoadedUserProcess, ProcessError> {
-    use crate::kernel_core::execution::{load_elf_image, ElfLoadError};
+/// `name` becomes the program's `argv[0]`.
+pub fn create_user_process_from_elf(
+    image: &[u8],
+    name: &str,
+) -> Result<LoadedUserProcess, ProcessError> {
+    use crate::kernel_core::execution::{initial_stack, load_elf_image, ElfLoadError};
 
     let address_space = AddressSpace::new_user().map_err(|_| ProcessError::FrameExhausted)?;
 
@@ -187,23 +191,27 @@ pub fn create_user_process_from_elf(image: &[u8]) -> Result<LoadedUserProcess, P
         _ => ProcessError::InvalidImage,
     })?;
 
+    // argc, argv, envp and the auxiliary vector, as a Linux program expects them.
+    let stack = initial_stack::build(&address_space, DEFAULT_USER_STACK_TOP, &[name], &load_info)
+        .map_err(|_| ProcessError::MapFailed)?;
+    let stack = VirtAddr::new(stack);
+
     let handle = create_process(address_space)?;
-    set_user_entry(
-        handle.id(),
-        load_info.entry,
-        VirtAddr::new(DEFAULT_USER_STACK_TOP),
-    )
-    .map_err(|_| ProcessError::ProcessNotFound)?;
+    set_user_entry(handle.id(), load_info.entry, stack)
+        .map_err(|_| ProcessError::ProcessNotFound)?;
     Ok(LoadedUserProcess {
         handle,
         entry_point: load_info.entry,
-        stack_pointer: VirtAddr::new(DEFAULT_USER_STACK_TOP),
+        stack_pointer: stack,
     })
 }
 
 /// Spawn a task that loads the ELF into user mode and begins execution.
-pub fn spawn_user_process_from_elf(image: &[u8]) -> Result<(ProcessHandle, TaskId), ProcessError> {
-    let loaded = create_user_process_from_elf(image)?;
+pub fn spawn_user_process_from_elf(
+    image: &[u8],
+    name: &str,
+) -> Result<(ProcessHandle, TaskId), ProcessError> {
+    let loaded = create_user_process_from_elf(image, name)?;
     match scheduler::spawn_user(user_process_entry, loaded.handle) {
         Ok(task_id) => {
             crate::trace_info!(

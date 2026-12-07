@@ -42,6 +42,7 @@ fn spawn_task(
         wake_tick: None,
         process: process_handle,
         is_user_mode,
+        fs_base: 0,
     };
     unsafe {
         TASKS[slot] = Some(task);

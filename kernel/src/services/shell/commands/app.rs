@@ -108,7 +108,7 @@ fn run(name: &str, console: &ConsoleClient) {
     };
     // The program runs in the foreground: the shell waits until it exits, so the keyboard
     // belongs to the program meanwhile and its output is not mixed with the prompt.
-    match process::spawn_user_process_from_elf(&image) {
+    match process::spawn_user_process_from_elf(&image, name) {
         Ok((handle, _task)) => {
             drop(image);
             let code = process::wait(handle.id()).unwrap_or(0);

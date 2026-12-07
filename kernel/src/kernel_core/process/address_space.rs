@@ -9,6 +9,8 @@ use crate::kernel_core::memory::mem::{self, VmError};
 pub const DEFAULT_USER_STACK_SIZE: u64 = 0x4000;
 pub const USER_VIRT_BASE: u64 = 0x0000_0080_0000_0000;
 const USER_VIRT_SPAN: u64 = 0x0000_0080_0000_0000;
+/// The first address above user space.
+pub const USER_VIRT_END: u64 = USER_VIRT_BASE + USER_VIRT_SPAN;
 pub const DEFAULT_USER_STACK_TOP: u64 = USER_VIRT_BASE + USER_VIRT_SPAN - 0x1000;
 pub(crate) const KERNEL_PML4_BASE: usize = 256;
 pub(crate) const PML4_ENTRIES: usize = 512;
@@ -75,6 +77,32 @@ impl AddressSpace {
 
     pub fn cr3_frame(&self) -> PhysFrame {
         self.root
+    }
+
+    /// Copy `data` into this address space at `addr`, which must already be mapped for the
+    /// user. Works while another address space is active: the frames are written through the
+    /// identity map.
+    pub fn write_user(&self, addr: u64, data: &[u8]) -> Result<(), AddressSpaceError> {
+        let mut done = 0usize;
+        while done < data.len() {
+            let at = addr + done as u64;
+            let (phys, flags) =
+                mem::translate_in_space(self.root, at).ok_or(AddressSpaceError::MapFailed)?;
+            if !flags.contains(PageTableFlags::USER_ACCESSIBLE) {
+                return Err(AddressSpaceError::MapFailed);
+            }
+            let room = (Size4KiB::SIZE - (at & (Size4KiB::SIZE - 1))) as usize;
+            let len = room.min(data.len() - done);
+            unsafe {
+                ptr::copy_nonoverlapping(
+                    data.as_ptr().add(done),
+                    phys.as_u64() as *mut u8,
+                    len,
+                );
+            }
+            done += len;
+        }
+        Ok(())
     }
 
     pub fn map_zeroed_user(

@@ -24,6 +24,11 @@ pub fn disable_framebuffer() {
     state::disable_framebuffer();
 }
 
+/// The text size of the screen: (columns, rows).
+pub fn size() -> (usize, usize) {
+    console::size()
+}
+
 pub fn write(text: &str) {
     state::write(text);
 }

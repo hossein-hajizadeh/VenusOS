@@ -65,6 +65,11 @@ fn set_console_geometry(cols: usize, rows: usize) {
     CONSOLE_HEIGHT.store(rows, Ordering::Relaxed);
 }
 
+/// The text size of the screen: (columns, rows).
+pub(super) fn size() -> (usize, usize) {
+    (console_width(), console_height())
+}
+
 fn console_width() -> usize {
     CONSOLE_WIDTH.load(Ordering::Relaxed)
 }

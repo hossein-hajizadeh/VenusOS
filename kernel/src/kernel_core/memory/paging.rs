@@ -1,6 +1,6 @@
 use x86_64::{
     structures::paging::{
-        mapper::{MapToError, TranslateError, UnmapError},
+        mapper::{MapToError, TranslateError, TranslateResult, UnmapError},
         FrameAllocator, Mapper, OffsetPageTable, Page, PageSize, PageTable, PageTableFlags,
         PhysFrame, Size4KiB, Translate,
     },
@@ -46,6 +46,22 @@ pub fn translate(addr: u64) -> Option<PhysAddr> {
     mapper_guard
         .as_ref()
         .and_then(|mapper| mapper.translate_addr(VirtAddr::new(addr)))
+}
+
+/// Look up `addr` in the page tables under `root`: the physical address and the flags of the
+/// page. Unlike [`translate`], this works for any address space, not only the kernel's.
+pub fn translate_in_space(root: PhysFrame, addr: u64) -> Option<(PhysAddr, PageTableFlags)> {
+    // The page tables are reached through the identity map (physical address = virtual).
+    let table = unsafe { root_table_from_frame(root) };
+    let mapper = unsafe { OffsetPageTable::new(table, VirtAddr::new(0)) };
+    match mapper.translate(VirtAddr::new(addr)) {
+        TranslateResult::Mapped {
+            frame,
+            offset,
+            flags,
+        } => Some((frame.start_address() + offset, flags)),
+        _ => None,
+    }
 }
 
 pub fn map_frame_in_space(

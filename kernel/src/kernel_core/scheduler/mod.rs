@@ -194,6 +194,26 @@ pub fn get_all_tasks() -> alloc::vec::Vec<task::TaskInfo> {
     tasks
 }
 
+/// Set the FS base of the current task (see [`task::Task::fs_base`]) and load it into the CPU.
+pub fn set_current_fs_base(value: u64) {
+    interrupts::without_interrupts(|| unsafe {
+        if let Some(task) = CURRENT_TASK.and_then(|id| TASKS[id].as_mut()) {
+            task.fs_base = value;
+        }
+        crate::arch::x86_64::syscall_entry::set_fs_base(value);
+    });
+}
+
+/// The FS base of the current task.
+pub fn current_fs_base() -> u64 {
+    interrupts::without_interrupts(|| unsafe {
+        CURRENT_TASK
+            .and_then(|id| TASKS[id].as_ref())
+            .map(|task| task.fs_base)
+            .unwrap_or(0)
+    })
+}
+
 /// Return the process handle associated with the currently running task.
 pub fn current_process_handle() -> Option<ProcessHandle> {
     interrupts::without_interrupts(|| unsafe {
