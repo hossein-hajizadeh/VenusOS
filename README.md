@@ -91,3 +91,7 @@ Both are not part of this repository.
 ## License
 
 MIT, see [LICENSE](LICENSE).
+
+The framebuffer console uses the [Spleen](https://github.com/fcambus/spleen) 8x16 font by
+Frederic Cambus (BSD 2-Clause); its license text is kept in
+`kernel/src/drivers/display/font.rs`.
