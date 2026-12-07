@@ -64,6 +64,18 @@ pub fn read_line_plain(buffer: &mut [u8]) -> usize {
     read_into(buffer, false)
 }
 
+/// The next key typed, if one is waiting: no waiting, no echo, no line editing. For a program
+/// that reads single keys (a terminal in raw mode). The line editing keys come as the codes the
+/// keyboard driver gives them (see drivers/keyboard/layout.rs).
+pub fn read_key() -> Option<u8> {
+    input_dequeue()
+}
+
+/// Throw away the keys typed but not read yet.
+pub fn discard_input() {
+    while input_dequeue().is_some() {}
+}
+
 // INTERNAL
 
 /// Read a line with simple editing. `len` is the length of the text, `pos` is where the cursor

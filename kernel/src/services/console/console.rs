@@ -222,6 +222,7 @@ impl Console {
     pub(super) fn write_byte(&mut self, byte: u8) {
         if self.esc_active {
             if self.process_escape(byte) {
+                self.apply_escape();
                 self.esc_active = false;
                 self.esc_len = 0;
             }
@@ -466,6 +467,83 @@ impl Console {
             self.esc_len += 1;
         }
         byte.is_ascii_alphabetic()
+    }
+
+    /// Act on a finished escape sequence (in `esc_buf`, without the ESC). Only the few that a
+    /// full-screen program such as a game or an editor needs, from the ANSI/VT100 set that Linux
+    /// terminals understand. `ESC [` starts each one, the numbers in the middle are its
+    /// parameters, and the letter at the end says what to do:
+    ///
+    /// | sequence        | does                                                   |
+    /// |-----------------|--------------------------------------------------------|
+    /// | `ESC[row;colH`  | put the cursor at row, column (counted from 1)         |
+    /// | `ESC[nA` ... `D`| move it n cells up, down, right, left                  |
+    /// | `ESC[J`, `2J`   | clear from the cursor to the end of the screen, or all |
+    /// | `ESC[K`, `2K`   | clear from the cursor to the end of the line, or all   |
+    ///
+    /// Everything else (colours `m`, hiding the cursor `?25l`, ...) is ignored.
+    fn apply_escape(&mut self) {
+        let len = self.esc_len.min(ESC_BUF_LEN);
+        let Some((&action, body)) = self.esc_buf[..len].split_last() else {
+            return;
+        };
+        let Some(params) = body.strip_prefix(b"[") else {
+            return;
+        };
+        if params.first() == Some(&b'?') {
+            return;
+        }
+        // Up to two numbers; a missing one is 0.
+        let mut numbers = [0usize; 2];
+        for (i, part) in params.split(|&b| b == b';').take(2).enumerate() {
+            for &digit in part.iter().filter(|b| b.is_ascii_digit()) {
+                numbers[i] = (numbers[i] * 10 + (digit - b'0') as usize).min(1000);
+            }
+        }
+        let count = numbers[0].max(1);
+        let (width, height) = (console_width(), console_height());
+        match action {
+            b'H' | b'f' => self.move_to(numbers[0].max(1) - 1, numbers[1].max(1) - 1),
+            b'A' => self.move_to(self.row.saturating_sub(count), self.col),
+            b'B' => self.move_to(self.row + count, self.col),
+            b'C' => self.move_to(self.row, self.col + count),
+            b'D' => self.move_to(self.row, self.col.saturating_sub(count)),
+            b'J' => {
+                let (from, to) = match numbers[0] {
+                    0 => (self.row * width + self.col, width * height),
+                    1 => (0, self.row * width + self.col + 1),
+                    _ => (0, width * height),
+                };
+                for cell in from..to {
+                    self.blank_cell(cell / width, cell % width);
+                }
+            }
+            b'K' => {
+                let (from, to) = match numbers[0] {
+                    0 => (self.col, width),
+                    1 => (0, self.col + 1),
+                    _ => (0, width),
+                };
+                for col in from..to {
+                    self.blank_cell(self.row, col);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// Move the cursor for an escape sequence. The line being written (`current_line`, which
+    /// goes into the scrollback at the next newline) becomes the text of the new row.
+    fn move_to(&mut self, row: usize, col: usize) {
+        self.set_position(row, col);
+        self.current_line = self.screen[self.row];
+    }
+
+    fn blank_cell(&mut self, row: usize, col: usize) {
+        self.write_cell(row, col, b' ');
+        if row == self.row && col < MAX_WIDTH {
+            self.current_line[col] = b' ';
+        }
     }
 
     pub(super) fn set_position(&mut self, row: usize, col: usize) {

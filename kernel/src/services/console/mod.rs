@@ -6,7 +6,9 @@ mod state;
 
 use crate::bootinfo::FramebufferInfo;
 pub use client::ConsoleClient;
-pub use input::{push_history, push_input_char, read_line_plain, register_completion};
+pub use input::{
+    discard_input, push_history, push_input_char, read_key, read_line_plain, register_completion,
+};
 pub use service::init;
 pub use state::invert_cell;
 pub use state::restore_cell;
