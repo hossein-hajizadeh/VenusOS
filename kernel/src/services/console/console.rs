@@ -103,6 +103,8 @@ pub(super) struct Console {
     cursor_visible: bool,
 
     current_line: [u8; MAX_WIDTH],
+    // What is currently drawn in each cell, so the cursor can be inverted and restored.
+    screen: [[u8; MAX_WIDTH]; MAX_HEIGHT],
 
     scrollback: [[u8; MAX_WIDTH]; SCROLLBACK_LINES],
     scroll_head: usize,
@@ -123,6 +125,7 @@ impl Console {
             cursor_visible: false,
 
             current_line: [b' '; MAX_WIDTH],
+            screen: [[b' '; MAX_WIDTH]; MAX_HEIGHT],
 
             scrollback: [[b' '; MAX_WIDTH]; SCROLLBACK_LINES],
             scroll_head: 0,
@@ -236,6 +239,8 @@ impl Console {
                 if let Some(fb) = framebuffer() {
                     framebuffer::scroll_up(fb, console_height());
                 }
+                self.screen.copy_within(1..height, 0);
+                self.screen[height - 1] = [b' '; MAX_WIDTH];
                 self.row = height - 1;
             } else {
                 self.row = height - 1;
@@ -270,10 +275,11 @@ impl Console {
         }
     }
 
-    pub(super) fn write_cell(&self, row: usize, col: usize, byte: u8) {
+    pub(super) fn write_cell(&mut self, row: usize, col: usize, byte: u8) {
         if row >= console_height() || col >= console_width() {
             return;
         }
+        self.screen[row][col] = byte;
         if let Some(fb) = framebuffer() {
             framebuffer::draw_cell(fb, row, col, byte, false);
         } else {
@@ -282,29 +288,10 @@ impl Console {
     }
 
     pub(super) fn cell_byte(&self, row: usize, col: usize) -> u8 {
-        let width = console_width();
-        let height = console_height();
-        if row >= height || col >= width {
+        if row >= console_height() || col >= console_width() {
             return b' ';
         }
-        if row == height - 1 {
-            return self.current_line[col];
-        }
-
-        let history_lines = self.scroll_count.min(height.saturating_sub(1));
-        if row >= history_lines {
-            return b' ';
-        }
-
-        let start = self.scroll_count - history_lines;
-        let oldest = if self.scroll_count < SCROLLBACK_LINES {
-            0
-        } else {
-            (self.scroll_head + SCROLLBACK_LINES - self.scroll_count) % SCROLLBACK_LINES
-        };
-
-        let idx = (oldest + start + row) % SCROLLBACK_LINES;
-        self.scrollback[idx][col]
+        self.screen[row][col]
     }
 
     pub(super) fn blink(&mut self) {
