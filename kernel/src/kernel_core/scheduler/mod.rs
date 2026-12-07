@@ -150,9 +150,9 @@ extern "C" fn thread_trampoline() -> ! {
         (task.entry, task.process.id().raw(), task.is_user_mode)
     });
 
-    trace_info!("[SCHED] entering task for PID {} (user={})", pid, is_user);
-
+    // A new task arrives here with interrupts off (they stay off through the switch).
     interrupts::enable();
+    trace_info!("[SCHED] entering task for PID {} (user={})", pid, is_user);
     entry();
     finish_current();
 }

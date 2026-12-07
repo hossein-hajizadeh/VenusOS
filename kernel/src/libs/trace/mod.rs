@@ -345,25 +345,36 @@ impl LogBuffer {
     }
 }
 
+/// Holds the log buffer, with interrupts off so that the holder cannot be preempted while
+/// another task waits for it (see SerialGuard in drivers/serial).
 struct LogLock<'a> {
     flag: &'a AtomicBool,
+    interrupts_were_enabled: bool,
 }
 
 impl<'a> LogLock<'a> {
     fn new(flag: &'a AtomicBool) -> Self {
+        let interrupts_were_enabled = x86_64::instructions::interrupts::are_enabled();
+        x86_64::instructions::interrupts::disable();
         while flag
             .compare_exchange(false, true, Ordering::Acquire, Ordering::Relaxed)
             .is_err()
         {
             spin_loop();
         }
-        Self { flag }
+        Self {
+            flag,
+            interrupts_were_enabled,
+        }
     }
 }
 
 impl Drop for LogLock<'_> {
     fn drop(&mut self) {
         self.flag.store(false, Ordering::Release);
+        if self.interrupts_were_enabled {
+            x86_64::instructions::interrupts::enable();
+        }
     }
 }
 

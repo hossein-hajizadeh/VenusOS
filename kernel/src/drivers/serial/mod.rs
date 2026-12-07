@@ -5,6 +5,7 @@ use core::{
 };
 
 use crate::services::console;
+use x86_64::instructions::interrupts;
 
 const COM1_PORT: u16 = 0x3F8;
 const REG_DATA: u16 = COM1_PORT;
@@ -20,7 +21,7 @@ pub fn init() {
     unsafe {
         outb(REG_INTERRUPT_ENABLE, 0x00); // disable interrupts
         outb(REG_LINE_CTRL, 0x80); // enable DLAB
-        outb(REG_DATA, 0x03); // 38400 baud (divisor low)
+        outb(REG_DATA, 0x01); // 115200 baud (divisor low); short lines keep interrupts off briefly
         outb(REG_INTERRUPT_ENABLE, 0x00); // divisor high
         outb(REG_LINE_CTRL, 0x03); // 8 bits, no parity, one stop bit
         outb(REG_FIFO_CTRL, 0xC7); // enable FIFO, clear them
@@ -98,22 +99,32 @@ unsafe fn write_byte_unlocked(byte: u8) {
     outb(REG_DATA, byte);
 }
 
-struct SerialGuard;
+/// Holds the serial port. Interrupts are off while it is held: a log line takes a few
+/// milliseconds at this speed, and a task preempted in the middle of one would keep the lock
+/// while the next task (perhaps with interrupts off itself) waited for it forever.
+struct SerialGuard {
+    interrupts_were_enabled: bool,
+}
 
 impl SerialGuard {
     fn new() -> Self {
+        let interrupts_were_enabled = interrupts::are_enabled();
+        interrupts::disable();
         while SERIAL_LOCK
             .compare_exchange(false, true, Ordering::Acquire, Ordering::Relaxed)
             .is_err()
         {
             spin_loop();
         }
-        Self
+        Self { interrupts_were_enabled }
     }
 }
 
 impl Drop for SerialGuard {
     fn drop(&mut self) {
         SERIAL_LOCK.store(false, Ordering::Release);
+        if self.interrupts_were_enabled {
+            interrupts::enable();
+        }
     }
 }
