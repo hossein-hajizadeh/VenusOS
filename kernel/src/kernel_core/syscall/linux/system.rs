@@ -1,5 +1,5 @@
-//! The rest of what a C library asks the kernel, mostly while it starts: time, random bytes,
-//! limits, thread ids, locks between threads and signals.
+//! The rest of what a C library asks the kernel, mostly while it starts: the system's name,
+//! random bytes, limits, locks between threads and signals.
 //!
 //! glibc (used by the C++ programs) asks for much more of this than musl. A VenusOS process
 //! has one thread and there are no signals, so most answers are short: a lock (futex) never
@@ -7,21 +7,30 @@
 //! would need something VenusOS does not have, it says so with an error, as Linux would.
 
 use crate::{
-    drivers::timer,
     kernel_core::process::{self, DEFAULT_USER_STACK_SIZE},
     trace_info, trace_warn,
 };
 
 use super::{user, user::SysResult, EAGAIN, EINVAL, ENOENT, ENOSYS, EPERM, ESRCH};
 
-/// `clock_gettime(clock, timespec)`. There is no real-time clock driver yet, so every clock
-/// counts from boot, in steps of the 10 ms timer tick.
-pub fn clock_gettime(_clock: u64, timespec: u64) -> SysResult<i64> {
-    let now = timer::monotonic_time();
-    let mut out = [0u8; 16]; // struct timespec { long tv_sec; long tv_nsec; }
-    out[..8].copy_from_slice(&now.as_secs().to_le_bytes());
-    out[8..].copy_from_slice(&(now.subsec_nanos() as u64).to_le_bytes());
-    user::bytes_mut(timespec, 16)?.copy_from_slice(&out);
+/// `uname(buffer)`: the name of the system, as `uname -a` prints it. `struct utsname` is six
+/// strings of 65 bytes: system, computer, release, version, machine, domain.
+pub fn uname(buffer: u64) -> SysResult<i64> {
+    const FIELD: usize = 65;
+    let fields = [
+        "VenusOS",
+        "venus",
+        env!("CARGO_PKG_VERSION"),
+        "VenusOS kernel, written in Rust",
+        "x86_64",
+        "(none)",
+    ];
+    let mut out = [0u8; FIELD * 6];
+    for (i, field) in fields.iter().enumerate() {
+        let len = field.len().min(FIELD - 1);
+        out[i * FIELD..i * FIELD + len].copy_from_slice(&field.as_bytes()[..len]);
+    }
+    user::bytes_mut(buffer, out.len() as u64)?.copy_from_slice(&out);
     Ok(0)
 }
 

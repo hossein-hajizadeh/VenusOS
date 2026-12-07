@@ -86,7 +86,7 @@ pub fn block_current() {
     schedule::block_current_internal(None);
 }
 
-#[allow(dead_code)] // not called yet
+/// Block the current task for `delay_ticks` timer ticks; the timer tick makes it ready again.
 pub fn sleep(delay_ticks: u64) {
     let wake_at = timer::ticks().saturating_add(delay_ticks);
     schedule::block_current_internal(Some(wake_at));

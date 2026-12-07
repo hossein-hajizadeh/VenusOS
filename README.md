@@ -31,11 +31,14 @@ The name is a tribute to my wife, Venus.
   the keyboard belongs to the program meanwhile
 - PCI enumeration, ATA PIO disk driver, ATAPI CD-ROM driver
 - VenusFS: a small custom filesystem on the disk: 512 files, 48-character names, folders as name
-  prefixes, free space reused; `fs copy`, `fs move`, `fs rename`, `fs delete`
+  prefixes, free space reused; `fs copy`, `fs move`, `fs rename`, `fs delete`, `fs mkdir`,
+  `fs rmdir`
 - Read-only ISO9660 (with Rock Ridge names) for CDs; one path namespace: `/cdrom0/...`,
   `/cdrom1/...` are the CD drives (`/cdrom` is short for `/cdrom0`), every other path is the disk
   (`fs ls /cdrom/apps`, `fs cat /cdrom/readme.txt`)
-- VGA text console and a linear framebuffer console with a bitmap font
+- VGA text console and a linear framebuffer console with a bitmap font; it understands the
+  ANSI escape sequences that move the cursor and clear the screen
+- Real-time clock (CMOS), read at boot for the date and time
 - PS/2 keyboard and mouse (with a cursor on the framebuffer; the mouse is switched off for now,
   `MOUSE_ENABLED` in `drivers/mouse/mod.rs`), serial port (COM1)
 - An interactive shell with history, tab completion and line editing (Left/Right, Home/End,
@@ -61,7 +64,7 @@ kernel/
       execution/      loading and entering user programs
       syscall/        system call dispatch; linux/ has the Linux calls for C programs
       ipc/, mmio/
-    drivers/          serial, keyboard, mouse, timer, PCI, ATA disk, display
+    drivers/          serial, keyboard, mouse, timer, real-time clock, PCI, ATA disk, display
     fs/               block devices, mount table, VenusFS
     services/         console service, shell and its commands, status bar
     runtime_testing/  in-kernel test suites
@@ -184,17 +187,30 @@ needs. So VenusOS has two doors into the kernel, on purpose:
 
 What a C program gets:
 
-- **Terminal**: `write`/`writev` to the screen, `read`/`readv` from the keyboard (a line at a
-  time, as a terminal gives it; Ctrl+C ends the program with code 130), `ioctl(TIOCGWINSZ)`.
+- **Terminal**: `write`/`writev` to the screen, `read`/`readv` from the keyboard. Normally a
+  line at a time, as a terminal gives it (Ctrl+C ends the program with code 130). In raw mode
+  (`tcsetattr` with `cfmakeraw`) every key comes at once, unseen, the arrows as `ESC [ A` ...
+  `D`, and `VMIN`/`VTIME` say whether `read` waits: enough for a game or an editor. The screen
+  understands the escape sequences that move the cursor and clear (`ESC[row;colH`, `ESC[2J`,
+  `ESC[K`, ...); `ioctl` gives the window size.
 - **Files**: `open`, `openat`, `read`, `write`, `lseek`, `close`, `fstat`, `stat`, `fcntl`,
-  `unlink`, `rename`, with the same paths as the shell. A file is read whole when it is opened
-  and saved whole on every write, because VenusFS works on whole files.
+  `access`, `unlink`, `rename`, with the same paths as the shell. A file is read whole when it is
+  opened and saved whole on every write, because VenusFS works on whole files. `dup`/`dup2`
+  give a second number for an open file, so `dup2(file, 1)` sends `printf` into the file.
+- **Folders**: `opendir`/`readdir` (`getdents64`), `mkdir`, `rmdir`, and a current folder per
+  process (`chdir`, `getcwd`) that relative paths start from. VenusFS has no folder entries (a
+  folder is the shared beginning of file names), so an empty folder is kept by a hidden empty
+  file named `.` in it; the shell has `fs mkdir` and `fs rmdir` too.
+- **Time**: `time`, `gettimeofday` and `clock_gettime` give the date from the CMOS real-time
+  clock (read at boot, taken as UTC); the other clocks count from boot. `sleep`, `usleep` and
+  `nanosleep` block the program in the scheduler, in steps of the 10 ms timer tick.
+  `sched_yield` gives the CPU to the next task.
+- **System**: `uname` says VenusOS.
 - **Memory**: `brk` for the heap and anonymous `mmap`/`munmap`, which is what `malloc` uses.
 - **Memory protection**: `mprotect` (glibc makes part of its data read-only after start-up).
 - **Start and end**: the Linux start-up stack (`argc`, `argv`, the auxiliary vector), every
   register zero at entry, `arch_prctl` for the thread pointer, `exit`/`exit_group`.
-- **The rest glibc asks for**: `clock_gettime` (time since boot: there is no real-time clock
-  driver yet), `getrandom`, `prlimit64`, `futex` (one thread, so nothing ever waits),
+- **The rest glibc asks for**: `getrandom`, `prlimit64`, `futex` (one thread, so nothing ever waits),
   `rt_sigaction`/`rt_sigprocmask` (accepted, but no signal ever comes), `kill`/`tgkill` to itself
   (ends the program with 128 + the signal, so `abort()` gives 134), `gettid`, `getuid` and friends
   (always 0).
@@ -209,7 +225,9 @@ built without them.
 
 The C programs on the apps CD: `c_hello` (printf and argv), `c_files` (keyboard input and files),
 `c_memory` (malloc, realloc and a 4 MiB block), `c_float` (double and long double) and
-`c_names` (asks for a name and appends it to `/names.txt`); and in C++, `cpp_hello`
+`c_names` (asks for a name and appends it to `/names.txt`), `c_dirs` (folders, the current
+folder, `dup2` and `uname`), `c_clock` (the date, `sleep` and `usleep`) and `c_snake` (a snake
+game: raw keyboard and cursor movement); and in C++, `cpp_hello`
 (`std::cout`, `std::string`, `std::vector`, a class and `std::getline`).
 
 ## Running on real hardware

@@ -8,21 +8,24 @@
 //!
 //! Results follow the Linux rule: a value of 0 or more is success, `-errno` is an error.
 //!
-//! - `files.rs`: file descriptors, the terminal and files (open, read, write, ...)
+//! - `files.rs`: file descriptors, files, folders and the current folder
+//! - `terminal.rs`: the keyboard and the screen, canonical and raw mode (termios)
 //! - `memory.rs`: memory for malloc (brk, mmap, munmap) and page protection (mprotect)
-//! - `system.rs`: time, random bytes, limits, thread locks (futex) and signals
+//! - `time.rs`: the clocks and sleeping
+//! - `system.rs`: the system's name, random bytes, limits, thread locks (futex) and signals
 //! - `user.rs`: checking and reading the program's memory
 
 mod files;
 mod memory;
 mod system;
+mod terminal;
+mod time;
 mod user;
 
 use alloc::vec;
 
 use crate::{
     kernel_core::{process, process::USER_VIRT_END, scheduler},
-    services::console,
     trace_info, trace_warn,
 };
 
@@ -38,25 +41,37 @@ const SYS_CLOSE: u64 = 3;
 const SYS_STAT: u64 = 4;
 const SYS_FSTAT: u64 = 5;
 const SYS_LSTAT: u64 = 6;
-const SYS_RT_SIGACTION: u64 = 13;
-const SYS_RT_SIGPROCMASK: u64 = 14;
 const SYS_LSEEK: u64 = 8;
 const SYS_MMAP: u64 = 9;
 const SYS_MPROTECT: u64 = 10;
 const SYS_MUNMAP: u64 = 11;
 const SYS_BRK: u64 = 12;
+const SYS_RT_SIGACTION: u64 = 13;
+const SYS_RT_SIGPROCMASK: u64 = 14;
 const SYS_IOCTL: u64 = 16;
 const SYS_READV: u64 = 19;
 const SYS_WRITEV: u64 = 20;
+const SYS_ACCESS: u64 = 21;
+const SYS_SCHED_YIELD: u64 = 24;
 const SYS_MREMAP: u64 = 25;
 const SYS_MADVISE: u64 = 28;
+const SYS_DUP: u64 = 32;
+const SYS_DUP2: u64 = 33;
+const SYS_NANOSLEEP: u64 = 35;
 const SYS_GETPID: u64 = 39;
 const SYS_EXIT: u64 = 60;
 const SYS_KILL: u64 = 62;
+const SYS_UNAME: u64 = 63;
 const SYS_FCNTL: u64 = 72;
+const SYS_GETCWD: u64 = 79;
+const SYS_CHDIR: u64 = 80;
+const SYS_FCHDIR: u64 = 81;
 const SYS_RENAME: u64 = 82;
+const SYS_MKDIR: u64 = 83;
+const SYS_RMDIR: u64 = 84;
 const SYS_UNLINK: u64 = 87;
 const SYS_READLINK: u64 = 89;
+const SYS_GETTIMEOFDAY: u64 = 96;
 const SYS_GETUID: u64 = 102;
 const SYS_GETGID: u64 = 104;
 const SYS_GETEUID: u64 = 107;
@@ -64,19 +79,27 @@ const SYS_GETEGID: u64 = 108;
 const SYS_ARCH_PRCTL: u64 = 158;
 const SYS_GETTID: u64 = 186;
 const SYS_TKILL: u64 = 200;
+const SYS_TIME: u64 = 201;
 const SYS_FUTEX: u64 = 202;
+const SYS_GETDENTS64: u64 = 217;
 const SYS_SET_TID_ADDRESS: u64 = 218;
 const SYS_CLOCK_GETTIME: u64 = 228;
+const SYS_CLOCK_GETRES: u64 = 229;
+const SYS_CLOCK_NANOSLEEP: u64 = 230;
 const SYS_EXIT_GROUP: u64 = 231;
 const SYS_TGKILL: u64 = 234;
 const SYS_OPENAT: u64 = 257;
+const SYS_MKDIRAT: u64 = 258;
 const SYS_NEWFSTATAT: u64 = 262;
 const SYS_UNLINKAT: u64 = 263;
 const SYS_READLINKAT: u64 = 267;
+const SYS_FACCESSAT: u64 = 269;
 const SYS_SET_ROBUST_LIST: u64 = 273;
+const SYS_DUP3: u64 = 292;
 const SYS_PRLIMIT64: u64 = 302;
 const SYS_GETRANDOM: u64 = 318;
 const SYS_RSEQ: u64 = 334;
+const SYS_FACCESSAT2: u64 = 439;
 
 // Error numbers (from the Linux <errno.h>).
 const EPERM: i64 = 1;
@@ -89,6 +112,7 @@ const ENOMEM: i64 = 12;
 const EFAULT: i64 = 14;
 const EEXIST: i64 = 17;
 const ENODEV: i64 = 19;
+const ENOTDIR: i64 = 20;
 const EISDIR: i64 = 21;
 const EINVAL: i64 = 22;
 const EMFILE: i64 = 24;
@@ -96,8 +120,10 @@ const ENOTTY: i64 = 25;
 const ENOSPC: i64 = 28;
 const ESPIPE: i64 = 29;
 const EROFS: i64 = 30;
+const ERANGE: i64 = 34;
 const ENAMETOOLONG: i64 = 36;
 const ENOSYS: i64 = 38;
+const ENOTEMPTY: i64 = 39;
 
 /// The most one `read` or `readv` takes at once.
 const READ_MAX: u64 = 1 << 20;
@@ -105,22 +131,35 @@ const READ_MAX: u64 = 1 << 20;
 /// Run Linux system call `number` with `args` (rdi, rsi, rdx, r10, r8, r9).
 pub fn handle(number: u64, args: &[u64; 6]) -> i64 {
     let [a0, a1, a2, a3, _, _] = *args;
+    // The numbers are listed by subject, not by number.
     let result = match number {
         SYS_READ => read(a0, a1, a2),
         SYS_READV => readv(a0, a1, a2),
         SYS_WRITE => write(a0, a1, a2),
         SYS_WRITEV => writev(a0, a1, a2),
-        SYS_OPEN => files::open(a0, a1),
-        SYS_OPENAT => openat(a0, a1, a2),
+        SYS_OPEN => files::open_at(AT_FDCWD, a0, a1),
+        SYS_OPENAT => files::open_at(a0, a1, a2),
         SYS_CLOSE => files::close(a0),
+        SYS_DUP => files::dup(a0, 0),
+        SYS_DUP2 => files::dup2(a0, a1, false),
+        SYS_DUP3 => files::dup2(a0, a1, true),
         SYS_LSEEK => files::lseek(a0, a1 as i64, a2),
         SYS_FCNTL => files::fcntl(a0, a1, a2),
         SYS_FSTAT => files::fstat(a0, a1),
         SYS_STAT | SYS_LSTAT => files::stat_at(AT_FDCWD, a0, a1, 0),
         SYS_NEWFSTATAT => files::stat_at(a0, a1, a2, a3),
-        SYS_UNLINK => files::unlink_at(AT_FDCWD, a0),
-        SYS_UNLINKAT => files::unlink_at(a0, a1),
+        SYS_ACCESS => files::access_at(AT_FDCWD, a0, a1),
+        SYS_FACCESSAT | SYS_FACCESSAT2 => files::access_at(a0, a1, a2),
+        SYS_UNLINK => files::unlink_at(AT_FDCWD, a0, 0),
+        SYS_UNLINKAT => files::unlink_at(a0, a1, a2),
         SYS_RENAME => files::rename(a0, a1),
+        SYS_GETDENTS64 => files::getdents64(a0, a1, a2),
+        SYS_MKDIR => files::mkdir_at(AT_FDCWD, a0),
+        SYS_MKDIRAT => files::mkdir_at(a0, a1),
+        SYS_RMDIR => files::rmdir(a0),
+        SYS_CHDIR => files::chdir(a0),
+        SYS_FCHDIR => files::fchdir(a0),
+        SYS_GETCWD => files::getcwd(a0, a1),
         SYS_BRK => memory::brk(a0),
         SYS_MMAP => memory::mmap(a1, a2, a3),
         SYS_MUNMAP => memory::munmap(a0, a1),
@@ -136,7 +175,17 @@ pub fn handle(number: u64, args: &[u64; 6]) -> i64 {
         SYS_GETUID | SYS_GETGID | SYS_GETEUID | SYS_GETEGID => Ok(0),
         SYS_ARCH_PRCTL => arch_prctl(a0, a1),
         SYS_EXIT | SYS_EXIT_GROUP => exit(a0),
-        SYS_CLOCK_GETTIME => system::clock_gettime(a0, a1),
+        SYS_CLOCK_GETTIME => time::clock_gettime(a0, a1),
+        SYS_CLOCK_GETRES => time::clock_getres(a1),
+        SYS_GETTIMEOFDAY => time::gettimeofday(a0, a1),
+        SYS_TIME => time::time(a0),
+        SYS_NANOSLEEP => time::nanosleep(a0),
+        SYS_CLOCK_NANOSLEEP => time::clock_nanosleep(a0, a1, a2),
+        SYS_SCHED_YIELD => {
+            scheduler::yield_now();
+            Ok(0)
+        }
+        SYS_UNAME => system::uname(a0),
         SYS_GETRANDOM => system::getrandom(a0, a1),
         SYS_PRLIMIT64 => system::prlimit64(a1, a2, a3),
         SYS_FUTEX => system::futex(a0, a1, a2),
@@ -167,6 +216,7 @@ pub fn handle(number: u64, args: &[u64; 6]) -> i64 {
 /// Forget what a process that ended had open or allocated. Called when it exits.
 pub fn release_process(pid: u16) {
     files::release_process(pid);
+    terminal::release_process(pid);
     memory::release_process(pid);
 }
 
@@ -210,36 +260,12 @@ fn writev(fd: u64, iov: u64, iovcnt: u64) -> SysResult<i64> {
     Ok(files::write(fd, &data)? as i64)
 }
 
-/// `openat(dirfd, path, flags, mode)`: `open` with `AT_FDCWD` or an absolute path.
-fn openat(dirfd: u64, path: u64, flags: u64) -> SysResult<i64> {
-    files::path_at(dirfd, user::path(path)?)?;
-    files::open(path, flags)
-}
-
-/// `ioctl(fd, request, arg)`: only the two questions a C library asks to learn whether a file
-/// is a terminal (if so, it sends output line by line): the terminal size (`TIOCGWINSZ`,
-/// musl) and the terminal settings (`TCGETS`, glibc's `isatty`).
+/// `ioctl(fd, request, arg)`: only for the terminal (see `terminal.rs`); a file is not one.
 fn ioctl(fd: u64, request: u64, arg: u64) -> SysResult<i64> {
-    const TCGETS: u64 = 0x5401;
-    const TIOCGWINSZ: u64 = 0x5413;
-    if fd > 2 {
-        return Err(ENOTTY); // a file is not a terminal
-    }
-    if request == TCGETS {
-        // struct termios, 60 bytes. Zeros say little, but the call succeeding is what counts.
-        user::bytes_mut(arg, 60)?.fill(0);
-        return Ok(0);
-    }
-    if request != TIOCGWINSZ {
+    if !files::is_terminal(fd)? {
         return Err(ENOTTY);
     }
-    // struct winsize { unsigned short ws_row, ws_col, ws_xpixel, ws_ypixel; }
-    let (cols, rows) = console::size();
-    let mut size = [0u8; 8];
-    size[..2].copy_from_slice(&(rows as u16).to_le_bytes());
-    size[2..4].copy_from_slice(&(cols as u16).to_le_bytes());
-    user::bytes_mut(arg, 8)?.copy_from_slice(&size);
-    Ok(0)
+    terminal::ioctl(request, arg)
 }
 
 /// `arch_prctl(code, addr)`: set or read the FS base. musl points FS at its thread data at

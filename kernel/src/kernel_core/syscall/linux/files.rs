@@ -1,31 +1,31 @@
-//! Files for C programs: `open`, `read`, `write`, `lseek`, `close`, `stat` and friends.
+//! Files for C programs: file descriptors, files, folders and the current folder.
 //!
-//! A program refers to an open file by a small number, the file descriptor. 0, 1 and 2 are
-//! the terminal (keyboard in, screen out). Files the program opens get 3, 4, ... from a table
-//! kept per process, emptied when the process ends.
+//! A program refers to an open file by a small number, the file descriptor. Each process has a
+//! table of them, emptied when it ends. 0, 1 and 2 start as the terminal (keyboard in, screen
+//! out; see `terminal.rs`). A file the program opens gets the lowest free number. `dup` makes a
+//! second number for the same open file, which is how a program sends its output to a file:
+//! `dup2(fd, 1)` and `printf` then writes into the file.
 //!
 //! VenusOS's file systems read and write whole files, not parts of them, so an open file is a
 //! copy in memory: `open` reads the whole file, `read` and `lseek` work on the copy, and every
 //! `write` changes the copy and saves the whole file at once. Nothing is lost if the program
 //! crashes; the price is rewriting the file on each write, which is fine for small files (and
-//! musl's stdio collects output and writes it in pieces of about 1 KiB).
+//! the C library collects output and writes it in pieces of about 1 KiB).
+//!
+//! An open folder is a list of names, which `getdents64` hands out (`readdir` in C).
 //!
 //! Paths work as in the shell: `/cdrom/...` is a CD (read-only), everything else the disk. A
-//! path without a leading `/` is taken from `/`: there is no current directory yet.
+//! path without a leading `/` starts at the process's current folder, `/` at first.
 
-use alloc::{format, string::String, vec::Vec};
+use alloc::{format, string::String, vec, vec::Vec};
 
-use crate::{
-    fs,
-    kernel_core::process,
-    libs::utils::IrqMutex,
-    services::console,
-    trace_info,
-};
+use crate::{fs, kernel_core::process, libs::utils::IrqMutex, trace_info};
 
 use super::{
+    terminal,
     user::{self, SysResult},
-    EBADF, EEXIST, EINVAL, EIO, EISDIR, EMFILE, ENAMETOOLONG, ENOENT, ENOSPC, EROFS, ESPIPE,
+    EBADF, EEXIST, EINVAL, EIO, EISDIR, EMFILE, ENAMETOOLONG, ENOENT, ENOSPC, ENOTDIR, ENOTEMPTY,
+    ERANGE, EROFS, ESPIPE,
 };
 
 // open() flags (from the Linux <fcntl.h>).
@@ -37,33 +37,46 @@ const O_CREAT: u64 = 0o100;
 const O_EXCL: u64 = 0o200;
 const O_TRUNC: u64 = 0o1000;
 const O_APPEND: u64 = 0o2000;
+const O_DIRECTORY: u64 = 0o200000;
 
 const SEEK_SET: u64 = 0;
 const SEEK_CUR: u64 = 1;
 const SEEK_END: u64 = 2;
 
-/// `openat` and friends: a path relative to the current directory.
+/// `openat` and friends: a path relative to the current folder.
 pub const AT_FDCWD: u64 = -100i64 as u64;
 /// `fstatat`: with an empty path, describe the file `dirfd` itself.
 pub const AT_EMPTY_PATH: u64 = 0x1000;
+/// `unlinkat`: remove a folder, not a file.
+const AT_REMOVEDIR: u64 = 0x200;
 
-/// The terminal: 0 is the keyboard, 1 and 2 the screen.
-const TERMINAL_FDS: u64 = 3;
+/// `access` modes. F_OK (0) only asks whether the file exists.
+const W_OK: u64 = 2;
+
 /// How many files one process may have open at once.
 const MAX_FILES: usize = 16;
-/// The number of file descriptors, the terminal included (`RLIMIT_NOFILE`).
-pub const MAX_FDS: u64 = TERMINAL_FDS + MAX_FILES as u64;
+/// How many file descriptors one process has (`RLIMIT_NOFILE`): room for the terminal's three
+/// and one for each open file.
+pub const MAX_FDS: u64 = 3 + MAX_FILES as u64;
 
-/// The longest line one `read` from the keyboard takes.
-const LINE_MAX: usize = 256;
+/// What a file descriptor stands for.
+#[derive(Clone, Copy)]
+enum Target {
+    Terminal,
+    /// An open file, by its slot in `ProcessFiles::files`.
+    File(usize),
+}
 
 struct OpenFile {
     path: String,
     data: Vec<u8>,
+    /// The next byte to read or write; for a folder, the next name.
     pos: usize,
     /// The `open` flags (access mode and O_APPEND), for `fcntl(F_GETFL)`.
     flags: u64,
     on_cd: bool,
+    /// A folder: its names, each with true for a sub-folder.
+    names: Option<Vec<(String, bool)>>,
 }
 
 impl OpenFile {
@@ -76,12 +89,16 @@ impl OpenFile {
     }
 }
 
-/// The open files of one process. Slot `i` is file descriptor `i + 3`.
+/// The file descriptors and open files of one process.
 struct ProcessFiles {
     pid: u16,
+    fds: [Option<Target>; MAX_FDS as usize],
     files: [Option<OpenFile>; MAX_FILES],
-    /// The rest of a keyboard line a `read` did not take yet.
-    stdin: Vec<u8>,
+    /// How many file descriptors point at each open file (`dup` makes more than one). The
+    /// count stays here while the file itself is taken out to be worked on.
+    users: [u8; MAX_FILES],
+    /// The current folder, always absolute.
+    cwd: String,
 }
 
 static TABLES: IrqMutex<Vec<ProcessFiles>> = IrqMutex::new(Vec::new());
@@ -99,10 +116,14 @@ fn with_table<R>(f: impl FnOnce(&mut ProcessFiles) -> R) -> R {
     let index = match tables.iter().position(|table| table.pid == pid) {
         Some(index) => index,
         None => {
+            let mut fds = [None; MAX_FDS as usize];
+            fds[..3].fill(Some(Target::Terminal));
             tables.push(ProcessFiles {
                 pid,
+                fds,
                 files: [const { None }; MAX_FILES],
-                stdin: Vec::new(),
+                users: [0; MAX_FILES],
+                cwd: String::from("/"),
             });
             tables.len() - 1
         }
@@ -110,58 +131,73 @@ fn with_table<R>(f: impl FnOnce(&mut ProcessFiles) -> R) -> R {
     f(&mut tables[index])
 }
 
-fn slot(fd: u64) -> SysResult<usize> {
-    if fd < TERMINAL_FDS || fd >= TERMINAL_FDS + MAX_FILES as u64 {
-        return Err(EBADF);
-    }
-    Ok((fd - TERMINAL_FDS) as usize)
+fn target(fd: u64) -> SysResult<Target> {
+    with_table(|table| table.fds.get(fd as usize).copied().flatten()).ok_or(EBADF)
 }
 
-/// Take an open file out of the table to work on it without holding the lock (reading the
-/// disk can take a while); [`put_back`] returns it. A process has one thread, so nothing else
-/// uses the slot meanwhile.
-fn take(fd: u64) -> SysResult<OpenFile> {
-    let index = slot(fd)?;
-    with_table(|table| table.files[index].take()).ok_or(EBADF)
+/// True if `fd` is the terminal (`ioctl` only works there).
+pub fn is_terminal(fd: u64) -> SysResult<bool> {
+    Ok(matches!(target(fd)?, Target::Terminal))
 }
 
-fn put_back(fd: u64, file: OpenFile) {
-    if let Ok(index) = slot(fd) {
-        with_table(|table| table.files[index] = Some(file));
-    }
-}
-
-/// Run `f` on open file `fd`.
-fn with_file<R>(fd: u64, f: impl FnOnce(&mut OpenFile) -> SysResult<R>) -> SysResult<R> {
-    let mut file = take(fd)?;
+/// Run `f` on the open file behind `fd`, or return `on_terminal` if `fd` is the terminal.
+///
+/// The file is taken out of the table while `f` runs and put back after, so the lock is not
+/// held while the disk is read or written (that can take a while). A process has one thread,
+/// so nothing else uses the slot meanwhile.
+fn with_file<R>(
+    fd: u64,
+    on_terminal: SysResult<R>,
+    f: impl FnOnce(&mut OpenFile) -> SysResult<R>,
+) -> SysResult<R> {
+    let Target::File(slot) = target(fd)? else {
+        return on_terminal;
+    };
+    let mut file = with_table(|table| table.files[slot].take()).ok_or(EBADF)?;
     let result = f(&mut file);
-    put_back(fd, file);
+    with_table(|table| table.files[slot] = Some(file));
     result
 }
 
-// OPEN AND CLOSE
+// OPEN, CLOSE AND DUP
 
-pub fn open(path: u64, flags: u64) -> SysResult<i64> {
-    let path = absolute(user::path(path)?);
+/// `open(path, flags)` and `openat(dirfd, path, flags)`.
+pub fn open_at(dirfd: u64, path: u64, flags: u64) -> SysResult<i64> {
+    let path = path_at(dirfd, user::path(path)?)?;
     let on_cd = fs::cdrom_path(&path).is_some();
     let writable = flags & O_ACCMODE != O_RDONLY;
-    if on_cd && (writable || flags & (O_CREAT | O_TRUNC) != 0) {
-        return Err(EROFS);
-    }
 
-    let mut data = match fs::read_file(&path) {
-        Ok(_) if flags & O_CREAT != 0 && flags & O_EXCL != 0 => return Err(EEXIST),
-        Ok(data) => data,
-        Err(err) if is_not_found(&err) && flags & O_CREAT != 0 => {
-            fs::write_file(&path, &[]).map_err(errno)?;
-            Vec::new()
+    let mut names = None;
+    let mut data = Vec::new();
+    if fs::is_dir(&path) {
+        if writable || flags & O_CREAT != 0 {
+            return Err(EISDIR);
         }
-        Err(err) if is_not_found(&err) && fs::is_dir(&path) => return Err(EISDIR),
-        Err(err) => return Err(errno(err)),
-    };
-    if writable && flags & O_TRUNC != 0 && !data.is_empty() {
-        data.clear();
-        fs::write_file(&path, &data).map_err(errno)?;
+        names = Some(folder_names(&path)?);
+    } else {
+        if flags & O_DIRECTORY != 0 {
+            return Err(if fs::read_file(&path).is_ok() {
+                ENOTDIR
+            } else {
+                ENOENT
+            });
+        }
+        if on_cd && (writable || flags & (O_CREAT | O_TRUNC) != 0) {
+            return Err(EROFS);
+        }
+        data = match fs::read_file(&path) {
+            Ok(_) if flags & O_CREAT != 0 && flags & O_EXCL != 0 => return Err(EEXIST),
+            Ok(data) => data,
+            Err(err) if is_not_found(&err) && flags & O_CREAT != 0 => {
+                fs::write_file(&path, &[]).map_err(errno)?;
+                Vec::new()
+            }
+            Err(err) => return Err(errno(err)),
+        };
+        if writable && flags & O_TRUNC != 0 && !data.is_empty() {
+            data.clear();
+            fs::write_file(&path, &data).map_err(errno)?;
+        }
     }
 
     let file = OpenFile {
@@ -170,137 +206,175 @@ pub fn open(path: u64, flags: u64) -> SysResult<i64> {
         pos: 0,
         flags: flags & (O_ACCMODE | O_APPEND),
         on_cd,
+        names,
     };
-    let index = with_table(|table| {
-        let index = table.files.iter().position(Option::is_none)?;
-        trace_info!("[LINUX] open {} as fd {}", file.path, index as u64 + TERMINAL_FDS);
-        table.files[index] = Some(file);
-        Some(index)
+    with_table(|table| {
+        let fd = table.fds.iter().position(Option::is_none).ok_or(EMFILE)?;
+        let slot = table
+            .files
+            .iter()
+            .zip(table.users.iter())
+            .position(|(file, users)| file.is_none() && *users == 0);
+        let slot = slot.ok_or(EMFILE)?;
+        trace_info!("[LINUX] open {} as fd {}", file.path, fd);
+        table.files[slot] = Some(file);
+        table.users[slot] = 1;
+        table.fds[fd] = Some(Target::File(slot));
+        Ok(fd as i64)
     })
-    .ok_or(EMFILE)?;
-    Ok(index as i64 + TERMINAL_FDS as i64)
 }
 
 pub fn close(fd: u64) -> SysResult<i64> {
-    if fd < TERMINAL_FDS {
-        return Ok(0); // the terminal stays
+    with_table(|table| close_in(table, fd))
+}
+
+fn close_in(table: &mut ProcessFiles, fd: u64) -> SysResult<i64> {
+    let entry = table.fds.get_mut(fd as usize).ok_or(EBADF)?;
+    match entry.take().ok_or(EBADF)? {
+        Target::Terminal => {}
+        Target::File(slot) => {
+            table.users[slot] -= 1;
+            if table.users[slot] == 0 {
+                table.files[slot] = None;
+            }
+        }
     }
-    take(fd)?;
     Ok(0)
+}
+
+/// `dup(fd)` and `fcntl(fd, F_DUPFD, lowest)`: a second descriptor for the same open file, the
+/// lowest free one from `lowest` up. Both share the position in the file.
+pub fn dup(fd: u64, lowest: u64) -> SysResult<i64> {
+    with_table(|table| {
+        let target = table.fds.get(fd as usize).copied().flatten().ok_or(EBADF)?;
+        let free = (lowest as usize..table.fds.len())
+            .find(|&new| table.fds[new].is_none())
+            .ok_or(EMFILE)?;
+        point_at(table, free, target);
+        Ok(free as i64)
+    })
+}
+
+/// `dup2(old, new)` and `dup3(old, new, flags)`: make `new` stand for what `old` does, closing
+/// what `new` stood for before. `dup2(file, 1)` sends the program's output to the file.
+pub fn dup2(old: u64, new: u64, is_dup3: bool) -> SysResult<i64> {
+    with_table(|table| {
+        let target = table
+            .fds
+            .get(old as usize)
+            .copied()
+            .flatten()
+            .ok_or(EBADF)?;
+        if new >= MAX_FDS {
+            return Err(EBADF);
+        }
+        if old == new {
+            return if is_dup3 { Err(EINVAL) } else { Ok(new as i64) };
+        }
+        let _ = close_in(table, new);
+        point_at(table, new as usize, target);
+        Ok(new as i64)
+    })
+}
+
+fn point_at(table: &mut ProcessFiles, fd: usize, target: Target) {
+    if let Target::File(slot) = target {
+        table.users[slot] += 1;
+    }
+    table.fds[fd] = Some(target);
 }
 
 // READ AND WRITE
 
 /// Read into `out`; returns how many bytes. 0 means the end of the file.
 pub fn read(fd: u64, out: &mut [u8]) -> SysResult<usize> {
-    match fd {
-        0 => Ok(read_keyboard(out)),
-        1 | 2 => Err(EBADF),
-        _ => with_file(fd, |file| {
-            if !file.readable() {
-                return Err(EBADF);
-            }
-            let start = file.pos.min(file.data.len());
-            let n = out.len().min(file.data.len() - start);
-            out[..n].copy_from_slice(&file.data[start..start + n]);
-            file.pos = start + n;
-            Ok(n)
-        }),
+    if is_terminal(fd)? {
+        return Ok(terminal::read(out));
     }
+    with_file(fd, Err(EBADF), |file| {
+        if file.names.is_some() {
+            return Err(EISDIR);
+        }
+        if !file.readable() {
+            return Err(EBADF);
+        }
+        let start = file.pos.min(file.data.len());
+        let n = out.len().min(file.data.len() - start);
+        out[..n].copy_from_slice(&file.data[start..start + n]);
+        file.pos = start + n;
+        Ok(n)
+    })
 }
 
 /// Write `data`; returns how many bytes.
 pub fn write(fd: u64, data: &[u8]) -> SysResult<usize> {
-    match fd {
-        0..=2 => {
-            write_screen(data);
-            Ok(data.len())
-        }
-        _ => with_file(fd, |file| {
-            if !file.writable() {
-                return Err(EBADF);
-            }
-            if file.flags & O_APPEND != 0 {
-                file.pos = file.data.len();
-            }
-            let end = file.pos + data.len();
-            if end > file.data.len() {
-                file.data.resize(end, 0); // a gap after an lseek past the end reads as zeros
-            }
-            file.data[file.pos..end].copy_from_slice(data);
-            file.pos = end;
-            fs::write_file(&file.path, &file.data).map_err(errno)?;
-            Ok(data.len())
-        }),
+    if is_terminal(fd)? {
+        terminal::write(data);
+        return Ok(data.len());
     }
-}
-
-/// One line from the keyboard, with its `\n`, as a terminal gives it. If `out` is shorter than
-/// the line, the rest comes with the next read. Ctrl+C ends the program, as on Linux (exit
-/// code 130 = 128 + SIGINT).
-fn read_keyboard(out: &mut [u8]) -> usize {
-    let mut pending = with_table(|table| core::mem::take(&mut table.stdin));
-    if pending.is_empty() {
-        let mut line = [0u8; LINE_MAX];
-        let len = console::read_line_plain(&mut line);
-        if len == 1 && line[0] == 0x03 {
-            trace_info!("[LINUX] Ctrl+C: ending the program");
-            process::process_exit(130);
+    with_file(fd, Err(EBADF), |file| {
+        if file.names.is_some() {
+            return Err(EISDIR);
         }
-        pending.extend_from_slice(&line[..len]);
-        pending.push(b'\n');
-    }
-    let n = out.len().min(pending.len());
-    out[..n].copy_from_slice(&pending[..n]);
-    pending.drain(..n);
-    with_table(|table| table.stdin = pending);
-    n
-}
-
-/// Write bytes to the screen. Text that is not valid UTF-8 is shown as U+FFFD.
-fn write_screen(bytes: &[u8]) {
-    for chunk in bytes.utf8_chunks() {
-        console::write(chunk.valid());
-        if !chunk.invalid().is_empty() {
-            console::write("\u{FFFD}");
+        if !file.writable() {
+            return Err(EBADF);
         }
-    }
+        if file.flags & O_APPEND != 0 {
+            file.pos = file.data.len();
+        }
+        let end = file.pos + data.len();
+        if end > file.data.len() {
+            file.data.resize(end, 0); // a gap after an lseek past the end reads as zeros
+        }
+        file.data[file.pos..end].copy_from_slice(data);
+        file.pos = end;
+        fs::write_file(&file.path, &file.data).map_err(errno)?;
+        Ok(data.len())
+    })
 }
 
 // POSITION AND FLAGS
 
 pub fn lseek(fd: u64, offset: i64, whence: u64) -> SysResult<i64> {
-    if fd < TERMINAL_FDS {
-        return Err(ESPIPE); // a terminal has no position
-    }
-    with_file(fd, |file| {
+    // A terminal has no position.
+    with_file(fd, Err(ESPIPE), |file| {
+        let end = match &file.names {
+            Some(names) => names.len(),
+            None => file.data.len(),
+        };
         let base = match whence {
             SEEK_SET => 0,
             SEEK_CUR => file.pos as i64,
-            SEEK_END => file.data.len() as i64,
+            SEEK_END => end as i64,
             _ => return Err(EINVAL),
         };
-        let pos = base.checked_add(offset).filter(|pos| *pos >= 0).ok_or(EINVAL)?;
+        let pos = base
+            .checked_add(offset)
+            .filter(|pos| *pos >= 0)
+            .ok_or(EINVAL)?;
         file.pos = pos as usize;
         Ok(pos)
     })
 }
 
-/// `fcntl`: only the file status flags (F_GETFL/F_SETFL, for O_APPEND) and the close-on-exec
-/// flag, which means nothing here (there is no exec).
+/// `fcntl`: duplicating (F_DUPFD), the file status flags (F_GETFL/F_SETFL, for O_APPEND) and
+/// the close-on-exec flag, which means nothing here (there is no exec).
 pub fn fcntl(fd: u64, command: u64, arg: u64) -> SysResult<i64> {
+    const F_DUPFD: u64 = 0;
     const F_GETFD: u64 = 1;
     const F_SETFD: u64 = 2;
     const F_GETFL: u64 = 3;
     const F_SETFL: u64 = 4;
-    if fd < TERMINAL_FDS {
-        return match command {
-            F_GETFL => Ok(O_RDWR as i64),
-            F_GETFD | F_SETFD | F_SETFL => Ok(0),
-            _ => Err(EINVAL),
-        };
+    const F_DUPFD_CLOEXEC: u64 = 1030;
+    if command == F_DUPFD || command == F_DUPFD_CLOEXEC {
+        return dup(fd, arg);
     }
-    with_file(fd, |file| match command {
+    let on_terminal = match command {
+        F_GETFL => Ok(O_RDWR as i64),
+        F_GETFD | F_SETFD | F_SETFL => Ok(0),
+        _ => Err(EINVAL),
+    };
+    with_file(fd, on_terminal, |file| match command {
         F_GETFD | F_SETFD => Ok(0),
         F_GETFL => Ok(file.flags as i64),
         F_SETFL => {
@@ -318,14 +392,13 @@ const S_IFDIR: u32 = 0o040000;
 const S_IFREG: u32 = 0o100000;
 
 pub fn fstat(fd: u64, stat: u64) -> SysResult<i64> {
-    let (mode, size) = if fd < TERMINAL_FDS {
-        (S_IFCHR | 0o620, 0)
-    } else {
-        with_file(fd, |file| {
-            let mode = if file.on_cd { 0o444 } else { 0o644 };
-            Ok((S_IFREG | mode, file.data.len() as u64))
-        })?
-    };
+    let (mode, size) = with_file(fd, Ok((S_IFCHR | 0o620, 0)), |file| {
+        if file.names.is_some() {
+            return Ok((S_IFDIR | 0o755, 0));
+        }
+        let mode = if file.on_cd { 0o444 } else { 0o644 };
+        Ok((S_IFREG | mode, file.data.len() as u64))
+    })?;
     write_stat(stat, mode, size)
 }
 
@@ -336,16 +409,16 @@ pub fn stat_at(dirfd: u64, path: u64, stat: u64, flags: u64) -> SysResult<i64> {
         return fstat(dirfd, stat);
     }
     let path = path_at(dirfd, raw)?;
-    match fs::read_file(&path) {
-        Ok(data) => {
-            let mode = if fs::cdrom_path(&path).is_some() { 0o444 } else { 0o644 };
-            write_stat(stat, S_IFREG | mode, data.len() as u64)
-        }
-        Err(err) if is_not_found(&err) && fs::is_dir(&path) => {
-            write_stat(stat, S_IFDIR | 0o755, 0)
-        }
-        Err(err) => Err(errno(err)),
+    if fs::is_dir(&path) {
+        return write_stat(stat, S_IFDIR | 0o755, 0);
     }
+    let data = fs::read_file(&path).map_err(errno)?;
+    let mode = if fs::cdrom_path(&path).is_some() {
+        0o444
+    } else {
+        0o644
+    };
+    write_stat(stat, S_IFREG | mode, data.len() as u64)
 }
 
 /// Fill a Linux x86_64 `struct stat` (144 bytes). Only the fields that mean something here
@@ -362,36 +435,187 @@ fn write_stat(addr: u64, mode: u32, size: u64) -> SysResult<i64> {
     Ok(0)
 }
 
+/// `access(path, mode)` and `faccessat(dirfd, path, mode)`: does the file exist, and may it
+/// be written? There are no users or permissions, so only the CD is ever refused (read-only).
+pub fn access_at(dirfd: u64, path: u64, mode: u64) -> SysResult<i64> {
+    let path = path_at(dirfd, user::path(path)?)?;
+    if !fs::is_dir(&path) {
+        fs::read_file(&path).map_err(errno)?;
+    }
+    if mode & W_OK != 0 && fs::cdrom_path(&path).is_some() {
+        return Err(EROFS);
+    }
+    Ok(0)
+}
+
+// FOLDERS
+
+/// `getdents64(fd, buffer, size)`: the next names of an open folder, as `struct linux_dirent64`
+/// records, as many as fit; 0 at the end. `readdir` calls it and hands out one name at a time.
+///
+/// One record: inode number (8 bytes), position of the next record (8), length of this record
+/// (2), type (1: 4 folder, 8 file), then the name ending in a 0 byte, padded to a multiple of 8.
+pub fn getdents64(fd: u64, buffer: u64, size: u64) -> SysResult<i64> {
+    const DT_DIR: u8 = 4;
+    const DT_REG: u8 = 8;
+    const HEADER: usize = 19;
+    let mut out: Vec<u8> = Vec::new();
+    with_file(fd, Err(ENOTDIR), |file| {
+        let names = file.names.as_ref().ok_or(ENOTDIR)?;
+        while let Some((name, is_dir)) = names.get(file.pos) {
+            let record_len = (HEADER + name.len() + 1).next_multiple_of(8);
+            if out.len() + record_len > size as usize {
+                break;
+            }
+            let number = file.pos as u64 + 1;
+            let mut record = vec![0u8; record_len];
+            record[0..8].copy_from_slice(&number.to_le_bytes());
+            record[8..16].copy_from_slice(&(number as i64).to_le_bytes());
+            record[16..18].copy_from_slice(&(record_len as u16).to_le_bytes());
+            record[18] = if *is_dir { DT_DIR } else { DT_REG };
+            record[HEADER..HEADER + name.len()].copy_from_slice(name.as_bytes());
+            out.extend_from_slice(&record);
+            file.pos += 1;
+        }
+        if out.is_empty() && file.pos < names.len() {
+            return Err(EINVAL); // the buffer cannot hold even one name
+        }
+        Ok(())
+    })?;
+    user::bytes_mut(buffer, out.len() as u64)?.copy_from_slice(&out);
+    Ok(out.len() as i64)
+}
+
+/// The names in a folder, `.` and `..` first as on Linux. `/` also shows the CD drives, as the
+/// shell's `fs ls` does.
+fn folder_names(path: &str) -> SysResult<Vec<(String, bool)>> {
+    let mut names = vec![(String::from("."), true), (String::from(".."), true)];
+    if path == "/" {
+        names.extend(fs::cdrom_drives().into_iter().map(|(name, _)| (name, true)));
+    }
+    match fs::list_dir(path) {
+        Ok(entries) => names.extend(entries.into_iter().map(|e| (e.name, e.is_dir))),
+        Err(_) if path == "/" => {} // no disk, only the CDs
+        Err(err) => return Err(errno(err)),
+    }
+    Ok(names)
+}
+
+/// `mkdir(path, mode)` and `mkdirat(dirfd, path, mode)`.
+pub fn mkdir_at(dirfd: u64, path: u64) -> SysResult<i64> {
+    let path = path_at(dirfd, user::path(path)?)?;
+    fs::make_dir(&path).map_err(errno)?;
+    Ok(0)
+}
+
+/// `rmdir(path)`: remove an empty folder.
+pub fn rmdir(path: u64) -> SysResult<i64> {
+    let path = path_at(AT_FDCWD, user::path(path)?)?;
+    fs::remove_dir(&path).map_err(errno)?;
+    Ok(0)
+}
+
+/// `chdir(path)`: change the current folder.
+pub fn chdir(path: u64) -> SysResult<i64> {
+    let path = path_at(AT_FDCWD, user::path(path)?)?;
+    if !fs::is_dir(&path) {
+        return Err(if fs::read_file(&path).is_ok() {
+            ENOTDIR
+        } else {
+            ENOENT
+        });
+    }
+    with_table(|table| table.cwd = path);
+    Ok(0)
+}
+
+/// `fchdir(fd)`: change the current folder to an open folder.
+pub fn fchdir(fd: u64) -> SysResult<i64> {
+    let path = with_file(fd, Err(ENOTDIR), |file| match file.names {
+        Some(_) => Ok(file.path.clone()),
+        None => Err(ENOTDIR),
+    })?;
+    with_table(|table| table.cwd = path);
+    Ok(0)
+}
+
+/// `getcwd(buffer, size)`: the current folder, ending in a 0 byte. The system call returns its
+/// length with the 0 (the C function returns the buffer).
+pub fn getcwd(buffer: u64, size: u64) -> SysResult<i64> {
+    let cwd = with_table(|table| table.cwd.clone());
+    let len = cwd.len() as u64 + 1;
+    if size < len {
+        return Err(ERANGE);
+    }
+    let out = user::bytes_mut(buffer, len)?;
+    out[..cwd.len()].copy_from_slice(cwd.as_bytes());
+    out[cwd.len()] = 0;
+    Ok(len as i64)
+}
+
 // NAMES
 
-pub fn unlink_at(dirfd: u64, path: u64) -> SysResult<i64> {
+/// `unlink(path)` and `unlinkat(dirfd, path, flags)`; with AT_REMOVEDIR, `unlinkat` removes a
+/// folder instead.
+pub fn unlink_at(dirfd: u64, path: u64, flags: u64) -> SysResult<i64> {
     let path = path_at(dirfd, user::path(path)?)?;
-    fs::delete_file(&path).map_err(errno)?;
+    if flags & AT_REMOVEDIR != 0 {
+        fs::remove_dir(&path).map_err(errno)?;
+    } else if fs::is_dir(&path) {
+        return Err(EISDIR);
+    } else {
+        fs::delete_file(&path).map_err(errno)?;
+    }
     Ok(0)
 }
 
 pub fn rename(from: u64, to: u64) -> SysResult<i64> {
-    let from = absolute(user::path(from)?);
-    let to = absolute(user::path(to)?);
+    let from = path_at(AT_FDCWD, user::path(from)?)?;
+    let to = path_at(AT_FDCWD, user::path(to)?)?;
     fs::rename(&from, &to).map_err(errno)?;
     Ok(0)
 }
 
-/// A path for one of the `...at` calls. Only `AT_FDCWD` (or an absolute path) is understood:
-/// there are no open folders to be relative to.
+/// The full path for a path given to a system call. A relative path starts at the current
+/// folder (`AT_FDCWD`) or, for the `...at` calls, at the open folder `dirfd`.
 pub fn path_at(dirfd: u64, path: String) -> SysResult<String> {
-    if dirfd != AT_FDCWD && !path.starts_with('/') {
-        return Err(EBADF);
+    if path.is_empty() {
+        return Err(ENOENT);
     }
-    Ok(absolute(path))
+    let base = if path.starts_with('/') {
+        String::new()
+    } else if dirfd == AT_FDCWD {
+        with_table(|table| table.cwd.clone())
+    } else {
+        with_file(dirfd, Err(ENOTDIR), |file| match file.names {
+            Some(_) => Ok(file.path.clone()),
+            None => Err(ENOTDIR),
+        })?
+    };
+    Ok(normalize(&format!("{}/{}", base, path)))
 }
 
-/// `notes.txt` and `./notes.txt` -> `/notes.txt`.
-fn absolute(path: String) -> String {
-    if path.starts_with('/') {
-        return path;
+/// Remove `.`, `..` and doubled slashes: `/apps/../notes/./a.txt` -> `/notes/a.txt`.
+fn normalize(path: &str) -> String {
+    let mut parts: Vec<&str> = Vec::new();
+    for part in path.split('/') {
+        match part {
+            "" | "." => {}
+            ".." => {
+                parts.pop();
+            }
+            name => parts.push(name),
+        }
     }
-    format!("/{}", path.trim_start_matches("./"))
+    let mut out = String::new();
+    for part in &parts {
+        out.push('/');
+        out.push_str(part);
+    }
+    if out.is_empty() {
+        out.push('/');
+    }
+    out
 }
 
 fn is_not_found(err: &fs::Error) -> bool {
@@ -411,6 +635,7 @@ fn errno(err: fs::Error) -> i64 {
     }
     match err {
         fs::Error::ReadOnly => EROFS,
+        fs::Error::NotEmpty => ENOTEMPTY,
         fs::Error::Disk(FsError::NameTooLong) => ENAMETOOLONG,
         fs::Error::Disk(FsError::DirectoryFull | FsError::DiskFull) => ENOSPC,
         fs::Error::Disk(FsError::AlreadyExists) => EEXIST,
