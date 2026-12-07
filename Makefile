@@ -14,6 +14,8 @@ WELCOME_APP_ELF = welcome_app/target/$(TARGET_TRIPLE)/release/welcome_app
 MODULE_APPS  = hello
 # user programs put on the CD in /apps; the kernel reads them when they are started
 CDROM_APPS   = fib
+# user programs for the separate apps CD (make apps-iso), to try a second CD drive
+APPS_CD_APPS = primes
 
 BOOT_SRCS    = kernel/src/boot/multiboot2_header.S \
                kernel/src/boot/long_mode.S
@@ -78,6 +80,16 @@ runm0: iso $(DISK_IMG)
 run: iso $(DISK_IMG)
 	qemu-system-x86_64 -cdrom VenusOS.iso -drive format=raw,file=$(DISK_IMG),if=ide -serial stdio -m 512M
 
+# A second CD with only programs in /apps; inside VenusOS it shows up as /cdrom1.
+apps-iso: build
+	rm -rf apps_root && mkdir -p apps_root/apps
+	for app in $(APPS_CD_APPS); do cp welcome_app/target/$(TARGET_TRIPLE)/release/$$app apps_root/apps/$$app.elf; done
+	xorriso -as mkisofs -R -V VENUS_APPS -o apps.iso apps_root
+
+# Boot with the apps CD in a second drive (IDE 0:1)
+run-apps-cd: iso apps-iso $(DISK_IMG)
+	qemu-system-x86_64 -cdrom VenusOS.iso -drive format=raw,file=$(DISK_IMG),if=ide 		-drive file=apps.iso,media=cdrom,if=ide,index=1 -serial stdio -m 512M
+
 runmouse:iso $(DISK_IMG)
 	qemu-system-x86_64 \
 	-machine pc,usb=off \
@@ -116,4 +128,4 @@ $(WELCOME_APP_ELF): $(wildcard welcome_app/src/*.rs welcome_app/src/*/*.rs)
 clean:
 	cargo clean
 	cargo clean --manifest-path welcome_app/Cargo.toml
-	rm -rf iso_root VenusOS.iso
+	rm -rf iso_root VenusOS.iso apps_root apps.iso

@@ -9,3 +9,4 @@
 rustc-ice-*.txt
 .vs/
 .vscode/
+/apps_root

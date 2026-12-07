@@ -25,8 +25,9 @@ The name is a tribute to my wife, Venus.
   `fib` is read from the CD when it is started
 - PCI enumeration, ATA PIO disk driver, ATAPI CD-ROM driver
 - VenusFS: a small custom filesystem with a mount table
-- Read-only ISO9660 (with Rock Ridge names) for the CD; one path namespace: `/cdrom/...` is the
-  CD, every other path is the disk (`fs ls /cdrom/apps`, `fs cat /cdrom/readme.txt`)
+- Read-only ISO9660 (with Rock Ridge names) for CDs; one path namespace: `/cdrom0/...`,
+  `/cdrom1/...` are the CD drives (`/cdrom` is short for `/cdrom0`), every other path is the disk
+  (`fs ls /cdrom/apps`, `fs cat /cdrom/readme.txt`)
 - VGA text console and a linear framebuffer console with a bitmap font
 - PS/2 keyboard and mouse (with a cursor on the framebuffer), serial port (COM1)
 - An interactive shell with history and tab completion
@@ -95,8 +96,15 @@ A program can also be loaded by GRUB as a Multiboot2 module (`MODULE_APPS` in th
 `module2 /boot/apps/<name>.elf <name>` line in `boot/grub.cfg`). GRUB puts it in memory next to the
 kernel; the kernel finds it in the boot information and copies it into its heap.
 
-In VMware the CD drive has to be on the IDE controller (not SATA), because only the legacy IDE
-ports are supported.
+### A second CD with programs
+
+`make apps-iso` builds `apps.iso` with the programs from `APPS_CD_APPS` (`primes`) in `/apps`.
+`make run-apps-cd` boots VenusOS with it in a second drive. `fs ls` shows each drive with its IDE
+position (`cdrom0/  CD drive on IDE 1:0`), and `app list` collects the `apps` folder of every CD.
+Any CD works, as long as the programs are in a top-level `apps` folder.
+
+In VMware the CD drives have to be on the IDE controller (not SATA), because only the legacy IDE
+ports are supported. Drives are numbered in this order: IDE 1:0, IDE 1:1, IDE 0:1.
 
 ## Running on real hardware
 

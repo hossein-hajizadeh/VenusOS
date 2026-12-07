@@ -45,43 +45,59 @@ const CHANNELS: [Channel; 2] = [
     },
 ];
 
-/// Encoded as channel * 2 + drive (0 = master, 1 = slave); 0xFF = no drive.
-static DRIVE: AtomicU8 = AtomicU8::new(0xFF);
+/// The positions where a CD drive can sit. The primary master belongs to the ATA disk driver.
+/// QEMU and VMware put the first CD on the secondary master, so it becomes drive 0.
+const SLOTS: [(u8, u8); 3] = [(1, 0), (1, 1), (0, 1)];
+const MAX_DRIVES: usize = SLOTS.len();
 
-/// Look for an ATAPI drive on the two legacy IDE channels.
+/// Found drives, in probe order, each encoded as channel * 2 + position (0 = master, 1 = slave).
+static DRIVES: [AtomicU8; MAX_DRIVES] = [const { AtomicU8::new(0) }; MAX_DRIVES];
+static DRIVE_COUNT: AtomicU8 = AtomicU8::new(0);
+
+/// Look for ATAPI drives on the two legacy IDE channels.
 pub fn init() {
-    // QEMU and VMware put the CD on the secondary channel by default. The primary master
-    // belongs to the ATA disk driver.
-    for (channel, drive) in [(1usize, 0u8), (1, 1), (0, 1)] {
-        if unsafe { probe(CHANNELS[channel], drive) } {
-            DRIVE.store(channel as u8 * 2 + drive, Ordering::Release);
+    let mut count = 0;
+    for (channel, position) in SLOTS {
+        if unsafe { probe(CHANNELS[channel as usize], position) } {
+            DRIVES[count].store(channel * 2 + position, Ordering::Relaxed);
             trace_info!(
-                "[CDROM] ATAPI drive on {} {}",
-                if channel == 0 { "primary" } else { "secondary" },
-                if drive == 0 { "master" } else { "slave" }
+                "[CDROM] cdrom{}: ATAPI drive on IDE {}:{}",
+                count,
+                channel,
+                position
             );
-            return;
+            count += 1;
         }
     }
-    trace_warn!("[CDROM] no ATAPI drive found");
-}
-
-pub fn is_ready() -> bool {
-    DRIVE.load(Ordering::Acquire) != 0xFF
-}
-
-/// Read one 2048-byte sector. Retries a few times because the first command after the
-/// media changes is answered with an error ("unit attention").
-pub fn read_sector(lba: u32, buffer: &mut [u8]) -> Result<(), DiskError> {
-    let code = DRIVE.load(Ordering::Acquire);
-    if code == 0xFF {
-        return Err(DiskError::NotInitialized);
+    DRIVE_COUNT.store(count as u8, Ordering::Release);
+    if count == 0 {
+        trace_warn!("[CDROM] no ATAPI drive found");
     }
+}
+
+/// Number of CD drives found; they are numbered 0..count.
+pub fn drive_count() -> usize {
+    DRIVE_COUNT.load(Ordering::Acquire) as usize
+}
+
+/// IDE position of a drive as (channel, 0 = master / 1 = slave), the way VMware shows it.
+pub fn drive_slot(drive: usize) -> Option<(u8, u8)> {
+    if drive >= drive_count() {
+        return None;
+    }
+    let code = DRIVES[drive].load(Ordering::Relaxed);
+    Some((code / 2, code % 2))
+}
+
+/// Read one 2048-byte sector from a drive. Retries a few times because the first command
+/// after the media changes is answered with an error ("unit attention").
+pub fn read_sector(drive: usize, lba: u32, buffer: &mut [u8]) -> Result<(), DiskError> {
+    let (channel, position) = drive_slot(drive).ok_or(DiskError::NoDevice)?;
     if buffer.len() < CD_SECTOR_SIZE {
         return Err(DiskError::BufferTooSmall);
     }
-    let channel = CHANNELS[(code / 2) as usize];
-    let drive = code % 2;
+    let channel = CHANNELS[channel as usize];
+    let drive = position;
 
     let mut result = Err(DiskError::DeviceFault);
     for _ in 0..3 {

@@ -6,8 +6,8 @@ use spin::Once;
 use super::bundled_apps;
 use crate::{bootinfo::BootModule, fs, trace_info, trace_warn};
 
-/// Folder on the CD that `app list` scans; `<name>.elf` there runs as `app run <name>`.
-pub const CDROM_APP_DIR: &str = "/cdrom/apps";
+/// Folder that `app list` scans on every CD; `<name>.elf` there runs as `app run <name>`.
+pub const CDROM_APP_DIR: &str = "/apps";
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum AppSource {
@@ -15,16 +15,16 @@ pub enum AppSource {
     Builtin,
     /// Loaded by GRUB as a Multiboot2 module, so it can change without rebuilding the kernel.
     BootModule,
-    /// A file in /cdrom/apps, read from the CD when it is started.
-    Cdrom,
+    /// A file in /cdromN/apps, read from CD drive N when it is started.
+    Cdrom(usize),
 }
 
 impl AppSource {
-    pub fn label(self) -> &'static str {
+    pub fn label(self) -> String {
         match self {
-            AppSource::Builtin => "built-in",
-            AppSource::BootModule => "boot module",
-            AppSource::Cdrom => "cdrom",
+            AppSource::Builtin => String::from("built-in"),
+            AppSource::BootModule => String::from("boot module"),
+            AppSource::Cdrom(drive) => format!("cdrom{}", drive),
         }
     }
 }
@@ -90,9 +90,12 @@ pub struct AppInfo {
     pub name: String,
     pub source: AppSource,
     pub size: usize,
+    /// Where the file is read from, for programs that are not in memory already.
+    pub path: Option<String>,
 }
 
-/// Every program `app run <name>` knows by name: built-in, boot modules and /cdrom/apps.
+/// Every program `app run <name>` knows by name: built-in, boot modules and the `apps` folder
+/// of every CD. When two have the same name, the first one wins.
 pub fn list() -> Vec<AppInfo> {
     let mut apps: Vec<AppInfo> = BUILTIN
         .iter()
@@ -101,15 +104,21 @@ pub fn list() -> Vec<AppInfo> {
             name: String::from(app.name),
             source: app.source,
             size: app.image.len(),
+            path: None,
         })
         .collect();
-    if let Ok(entries) = fs::list_dir(CDROM_APP_DIR) {
+    for (drive, (cdrom, _)) in fs::cdrom_drives().into_iter().enumerate() {
+        let dir = format!("/{}{}", cdrom, CDROM_APP_DIR);
+        let Ok(entries) = fs::list_dir(&dir) else {
+            continue;
+        };
         for entry in entries.iter().filter(|e| !e.is_dir) {
             if let Some(name) = entry.name.strip_suffix(".elf") {
                 apps.push(AppInfo {
                     name: String::from(name),
-                    source: AppSource::Cdrom,
+                    source: AppSource::Cdrom(drive),
                     size: entry.size as usize,
+                    path: Some(format!("{}/{}", dir, entry.name)),
                 });
             }
         }
@@ -124,7 +133,7 @@ pub enum AppError {
     File(fs::Error),
 }
 
-/// Get a program's ELF image. Anything with a `/` is a path (`/cdrom/apps/fib.elf` on the CD,
+/// Get a program's ELF image. Anything with a `/` is a path (`/cdrom1/apps/fib.elf` on a CD,
 /// `/fib.elf` on the disk); otherwise it must be a name that `list` shows.
 pub fn load(name_or_path: &str) -> Result<Cow<'static, [u8]>, AppError> {
     if name_or_path.contains('/') {
@@ -140,13 +149,10 @@ pub fn load(name_or_path: &str) -> Result<Cow<'static, [u8]>, AppError> {
     {
         return Ok(Cow::Borrowed(app.image));
     }
-    if list()
-        .iter()
-        .any(|app| app.source == AppSource::Cdrom && app.name == name)
-    {
-        return fs::read_file(&format!("{}/{}.elf", CDROM_APP_DIR, name))
-            .map(Cow::Owned)
-            .map_err(AppError::File);
-    }
-    Err(AppError::UnknownName)
+    let path = list()
+        .into_iter()
+        .find(|app| app.name == name)
+        .and_then(|app| app.path)
+        .ok_or(AppError::UnknownName)?;
+    fs::read_file(&path).map(Cow::Owned).map_err(AppError::File)
 }

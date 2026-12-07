@@ -20,7 +20,7 @@ impl CommandHandler for FsCommand {
     }
 
     fn description(&self) -> &'static str {
-        "File commands: ls, cat, write, delete, format (/cdrom/... is the CD)"
+        "File commands: ls, cat, write, delete, format (/cdromN/... are CDs)"
     }
 
     fn execute(&self, args: &[&str], console: &ConsoleClient) -> CommandResult {
@@ -43,7 +43,9 @@ impl CommandHandler for FsCommand {
                 "Disk formatted",
             ),
             _ => {
-                console.write_line("File commands (paths under /cdrom are on the CD):");
+                console.write_line(
+                    "File commands (/cdrom0, /cdrom1 ... are CD drives, /cdrom = /cdrom0):",
+                );
                 console.write_line("  fs ls [path]           - list a folder (default: disk root)");
                 console.write_line("  fs cat <path>          - print a text file");
                 console.write_line("  fs write <path> <text> - write a file on the disk");
@@ -69,7 +71,13 @@ impl CommandHandler for FsCommand {
 
 fn ls(path: &str, console: &ConsoleClient) {
     if path == "/" {
-        console.write_line("cdrom/");
+        for (name, (channel, position)) in fs::cdrom_drives() {
+            let dir = format!("{}/", name);
+            console.write_line(&format!(
+                "{:<24} CD drive on IDE {}:{}",
+                dir, channel, position
+            ));
+        }
     }
     match fs::list_dir(path) {
         Ok(entries) => {

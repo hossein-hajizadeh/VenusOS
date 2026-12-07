@@ -32,7 +32,7 @@ impl CommandHandler for AppCommand {
                 console.write_line("  app list         - show available programs");
                 console.write_line("  app run <name>   - start a program shown by app list");
                 console.write_line(
-                    "  app run <path>   - run an ELF file: /cdrom/... is the CD, else the disk",
+                    "  app run <path>   - run an ELF file: /cdromN/... is a CD, else the disk",
                 );
             }
         }

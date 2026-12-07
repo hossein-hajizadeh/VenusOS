@@ -37,18 +37,18 @@ pub struct DirEntry {
     lba: u32,
 }
 
-/// List a directory, e.g. `/` or `/apps`.
-pub fn list_dir(path: &str) -> Result<Vec<DirEntry>, IsoError> {
-    let dir = lookup(path)?;
+/// List a directory on CD drive `drive`, e.g. `/` or `/apps`.
+pub fn list_dir(drive: usize, path: &str) -> Result<Vec<DirEntry>, IsoError> {
+    let dir = lookup(drive, path)?;
     if !dir.is_dir {
         return Err(IsoError::NotADirectory);
     }
-    read_dir(&dir)
+    read_dir(drive, &dir)
 }
 
 /// Read a whole file into memory.
-pub fn read_file(path: &str) -> Result<Vec<u8>, IsoError> {
-    let file = lookup(path)?;
+pub fn read_file(drive: usize, path: &str) -> Result<Vec<u8>, IsoError> {
+    let file = lookup(drive, path)?;
     if file.is_dir {
         return Err(IsoError::IsADirectory);
     }
@@ -59,7 +59,7 @@ pub fn read_file(path: &str) -> Result<Vec<u8>, IsoError> {
     let mut sector = vec![0u8; CD_SECTOR_SIZE];
     let mut lba = file.lba;
     while data.len() < file.size as usize {
-        read_sector(lba, &mut sector)?;
+        read_sector(drive, lba, &mut sector)?;
         let take = (file.size as usize - data.len()).min(CD_SECTOR_SIZE);
         data.extend_from_slice(&sector[..take]);
         lba += 1;
@@ -69,13 +69,13 @@ pub fn read_file(path: &str) -> Result<Vec<u8>, IsoError> {
 
 /// Walk the path from the root directory. Names are compared without case, because a CD
 /// without Rock Ridge only has upper-case names.
-fn lookup(path: &str) -> Result<DirEntry, IsoError> {
-    let mut current = root()?;
+fn lookup(drive: usize, path: &str) -> Result<DirEntry, IsoError> {
+    let mut current = root(drive)?;
     for part in path.split('/').filter(|p| !p.is_empty()) {
         if !current.is_dir {
             return Err(IsoError::NotADirectory);
         }
-        current = read_dir(&current)?
+        current = read_dir(drive, &current)?
             .into_iter()
             .find(|entry| entry.name.eq_ignore_ascii_case(part))
             .ok_or(IsoError::NotFound)?;
@@ -83,9 +83,9 @@ fn lookup(path: &str) -> Result<DirEntry, IsoError> {
     Ok(current)
 }
 
-fn root() -> Result<DirEntry, IsoError> {
+fn root(drive: usize) -> Result<DirEntry, IsoError> {
     let mut sector = vec![0u8; CD_SECTOR_SIZE];
-    read_sector(PVD_LBA, &mut sector)?;
+    read_sector(drive, PVD_LBA, &mut sector)?;
     if sector[0] != 1 || &sector[1..6] != b"CD001" {
         return Err(IsoError::NotIso9660);
     }
@@ -98,12 +98,12 @@ fn root() -> Result<DirEntry, IsoError> {
     })
 }
 
-fn read_dir(dir: &DirEntry) -> Result<Vec<DirEntry>, IsoError> {
+fn read_dir(drive: usize, dir: &DirEntry) -> Result<Vec<DirEntry>, IsoError> {
     let mut entries = Vec::new();
     let mut sector = vec![0u8; CD_SECTOR_SIZE];
     let sectors = (dir.size as usize).div_ceil(CD_SECTOR_SIZE) as u32;
     for i in 0..sectors {
-        read_sector(dir.lba + i, &mut sector)?;
+        read_sector(drive, dir.lba + i, &mut sector)?;
         let mut pos = 0;
         while pos < CD_SECTOR_SIZE {
             let len = sector[pos] as usize;
@@ -175,11 +175,11 @@ fn rock_ridge_name(mut area: &[u8]) -> Option<String> {
     None
 }
 
-fn read_sector(lba: u32, buffer: &mut [u8]) -> Result<(), IsoError> {
-    if !atapi::is_ready() {
+fn read_sector(drive: usize, lba: u32, buffer: &mut [u8]) -> Result<(), IsoError> {
+    if drive >= atapi::drive_count() {
         return Err(IsoError::NoDrive);
     }
-    atapi::read_sector(lba, buffer).map_err(|_| IsoError::ReadFailed)
+    atapi::read_sector(drive, lba, buffer).map_err(|_| IsoError::ReadFailed)
 }
 
 fn u32_le(bytes: &[u8], offset: usize) -> u32 {
