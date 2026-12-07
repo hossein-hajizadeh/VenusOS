@@ -11,11 +11,28 @@ const ENABLE_AUX: u8 = 0xA8;
 const WRITE_MOUSE: u8 = 0xD4;
 const ENABLE_STREAMING: u8 = 0xF4;
 
+const READ_CONFIG: u8 = 0x20;
+const WRITE_CONFIG: u8 = 0x60;
+/// Controller configuration byte: bit 1 enables IRQ 12, bit 5 set means the mouse clock is off.
+const CONFIG_MOUSE_IRQ: u8 = 0x02;
+const CONFIG_MOUSE_CLOCK_OFF: u8 = 0x20;
+
 pub fn init() {
     packet::reset();
     unsafe {
         wait_input();
         outb(CMD_PORT, ENABLE_AUX);
+
+        // Not every BIOS turns on the mouse interrupt. Without it, mouse bytes stay in the
+        // controller's only output buffer and the keyboard's bytes get stuck behind them.
+        wait_input();
+        outb(CMD_PORT, READ_CONFIG);
+        wait_output();
+        let config = (inb(DATA_PORT) | CONFIG_MOUSE_IRQ) & !CONFIG_MOUSE_CLOCK_OFF;
+        wait_input();
+        outb(CMD_PORT, WRITE_CONFIG);
+        wait_input();
+        outb(DATA_PORT, config);
 
         wait_input();
         outb(CMD_PORT, WRITE_MOUSE);
@@ -23,21 +40,15 @@ pub fn init() {
         outb(DATA_PORT, ENABLE_STREAMING);
 
         // ACK (0xFA)
+        wait_output();
         let _ = inb(DATA_PORT);
     }
 }
 
-pub fn handle_interrupt() {
-    unsafe {
-        // Bit 5 = mouse data
-        if inb(STATUS_PORT) & 0x20 == 0 {
-            return;
-        }
-
-        let byte = inb(DATA_PORT);
-        if let Some(pkt) = packet::push(byte) {
-            handle_packet(pkt);
-        }
+/// One byte from the PS/2 controller that belongs to the mouse (see `drivers::ps2`).
+pub fn handle_byte(byte: u8) {
+    if let Some(pkt) = packet::push(byte) {
+        handle_packet(pkt);
     }
 }
 
@@ -49,6 +60,15 @@ fn handle_packet(pkt: MousePacket) {
 
 unsafe fn wait_input() {
     while inb(STATUS_PORT) & 0x02 != 0 {}
+}
+
+/// Wait until the controller has a byte for us, with a limit in case none comes.
+unsafe fn wait_output() {
+    for _ in 0..100_000 {
+        if inb(STATUS_PORT) & 0x01 != 0 {
+            return;
+        }
+    }
 }
 
 unsafe fn inb(port: u16) -> u8 {

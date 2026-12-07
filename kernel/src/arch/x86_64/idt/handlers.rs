@@ -7,7 +7,7 @@ use crate::{
         apic::local_apic,
         interrupts::{APIC_ERROR_VECTOR, SPURIOUS_VECTOR},
     },
-    drivers::{keyboard, mouse, serial, timer},
+    drivers::{ps2, serial, timer},
     kernel_core::{memory::mem, process},
     services::shell,
     trace_error, trace_info,
@@ -47,12 +47,12 @@ pub extern "x86-interrupt" fn apic_timer(_stack: InterruptStackFrame) {
 
 /// Keyboard interrupt handler
 pub extern "x86-interrupt" fn keyboard_irq(_stack: InterruptStackFrame) {
-    keyboard::handle_interrupt();
+    ps2::handle_interrupt();
     local_apic::eoi();
 }
 
 pub extern "x86-interrupt" fn mouse_irq(_stack: InterruptStackFrame) {
-    mouse::handle_interrupt();
+    ps2::handle_interrupt();
     local_apic::eoi();
 }
 
