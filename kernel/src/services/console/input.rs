@@ -49,12 +49,18 @@ pub fn clear_completion() {
 
 pub fn read_line(prompt: &str, buffer: &mut [u8]) -> usize {
     state::write(prompt);
-    read_into(buffer)
+    read_into(buffer, true)
+}
+
+/// Read one line for a user program: echo and backspace work, but there is no shell history
+/// or tab completion. Returns the number of bytes stored (without the newline).
+pub fn read_line_plain(buffer: &mut [u8]) -> usize {
+    read_into(buffer, false)
 }
 
 // INTERNAL
 
-fn read_into(buffer: &mut [u8]) -> usize {
+fn read_into(buffer: &mut [u8], interactive: bool) -> usize {
     let mut len = 0usize;
     let mut history_cursor: Option<usize> = None;
 
@@ -79,7 +85,7 @@ fn read_into(buffer: &mut [u8]) -> usize {
                     state::write_byte(b'\x08');
                 }
             }
-            HISTORY_UP => {
+            HISTORY_UP if interactive => {
                 let history_len = history::len();
                 if history_len == 0 {
                     continue;
@@ -96,7 +102,7 @@ fn read_into(buffer: &mut [u8]) -> usize {
                     replace_current_line(buffer, &mut len, &entry);
                 }
             }
-            HISTORY_DOWN => {
+            HISTORY_DOWN if interactive => {
                 let history_len = history::len();
                 if history_len == 0 {
                     continue;
@@ -124,7 +130,7 @@ fn read_into(buffer: &mut [u8]) -> usize {
                     state::write_byte(byte);
                 }
             }
-            TAB_KEY => {
+            TAB_KEY if interactive => {
                 if let Ok(current) = core::str::from_utf8(&buffer[..len]) {
                     if let Some(replacement) = completion::complete(current) {
                         history_cursor = None;
@@ -152,13 +158,22 @@ fn replace_current_line(buffer: &mut [u8], len: &mut usize, entry: &str) {
     }
 }
 
+/// Wait for the next key. This also runs inside a system call, where the CPU has turned
+/// interrupts off; they are switched on while waiting (otherwise the key could never arrive)
+/// and the previous state is restored afterwards.
 fn read_char_blocking() -> u8 {
-    loop {
+    use x86_64::instructions::interrupts;
+    let were_enabled = interrupts::are_enabled();
+    let byte = loop {
         if let Some(b) = input_dequeue() {
-            return b;
+            break b;
         }
-        x86_64::instructions::hlt();
+        interrupts::enable_and_hlt();
+    };
+    if !were_enabled {
+        interrupts::disable();
     }
+    byte
 }
 
 fn input_enqueue(byte: u8) {
@@ -182,22 +197,26 @@ fn input_dequeue() -> Option<u8> {
     result
 }
 
+/// The keyboard interrupt also takes this lock, so interrupts stay off while it is held
+/// (same reason as the console lock).
 fn with_input_queue<F>(f: F)
 where
     F: FnOnce(&mut usize, &mut usize, &mut [u8; INPUT_QUEUE_SIZE]),
 {
-    while INPUT_LOCK
-        .compare_exchange(false, true, Ordering::Acquire, Ordering::Relaxed)
-        .is_err()
-    {
-        spin_loop();
-    }
+    x86_64::instructions::interrupts::without_interrupts(|| {
+        while INPUT_LOCK
+            .compare_exchange(false, true, Ordering::Acquire, Ordering::Relaxed)
+            .is_err()
+        {
+            spin_loop();
+        }
 
-    unsafe {
-        f(&mut INPUT_HEAD, &mut INPUT_TAIL, &mut INPUT_BUFFER);
-    }
+        unsafe {
+            f(&mut INPUT_HEAD, &mut INPUT_TAIL, &mut INPUT_BUFFER);
+        }
 
-    INPUT_LOCK.store(false, Ordering::Release);
+        INPUT_LOCK.store(false, Ordering::Release);
+    })
 }
 
 mod history {

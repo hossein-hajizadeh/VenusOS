@@ -327,7 +327,13 @@ fn cleanup_process_resources(process_id: ProcessId) {
         );
     }
 
-    // The process table has a fixed number of slots; free this one for the next program.
+    // Keep the exit code for `wait`, then free the slot: the table has a fixed size.
+    if let Some(record) = lookup(process_id) {
+        remember_exit(
+            process_id,
+            record.exit_status.map(|status| status.0).unwrap_or(0),
+        );
+    }
     if let Err(err) = remove_process(process_id) {
         crate::trace_warn!(
             "[PROCESS] Failed to remove process {}: {:?}",
@@ -410,3 +416,31 @@ pub fn kill_process(pid: u16) -> Result<(), ProcessError> {
     Err(ProcessError::ProcessNotFound)
 }
 
+/// Exit codes of the last processes that finished, for `wait`. A short list is enough: the
+/// shell waits for the one program it started.
+static EXIT_CODES: Mutex<[(u16, i32); 8]> = Mutex::new([(0, 0); 8]);
+
+fn remember_exit(id: ProcessId, code: i32) {
+    let mut codes = EXIT_CODES.lock();
+    codes.rotate_right(1);
+    codes[0] = (id.raw(), code);
+}
+
+/// True while the process is still in the process table.
+pub fn is_running(id: ProcessId) -> bool {
+    lookup(id).is_some()
+}
+
+/// Block the calling kernel thread until the process has exited, and return its exit code.
+/// Other threads keep running while we wait.
+pub fn wait(id: ProcessId) -> Option<i32> {
+    while is_running(id) {
+        scheduler::yield_now();
+        x86_64::instructions::hlt();
+    }
+    EXIT_CODES
+        .lock()
+        .iter()
+        .find(|(pid, _)| *pid == id.raw())
+        .map(|(_, code)| *code)
+}

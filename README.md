@@ -22,7 +22,8 @@ The name is a tribute to my wife, Venus.
 - User mode (ring 3) processes, `int 0x80` system calls
 - ELF64 loader and user programs started from the shell with `app list` / `app run <name>`:
   `welcome` is embedded in the kernel, `hello` is loaded by GRUB as a Multiboot2 module and
-  `fib` is read from the CD when it is started
+  `fib` is read from the CD when it is started. The shell waits until the program exits, and
+  the keyboard belongs to the program meanwhile
 - PCI enumeration, ATA PIO disk driver, ATAPI CD-ROM driver
 - VenusFS: a small custom filesystem on the disk: 512 files, 48-character names, folders as name
   prefixes, free space reused; `fs copy`, `fs move`, `fs rename`, `fs delete`
@@ -120,6 +121,28 @@ Any CD works, as long as the programs are in a top-level `apps` folder.
 
 In VMware the CD drives have to be on the IDE controller (not SATA), because only the legacy IDE
 ports are supported. Drives are numbered in this order: IDE 1:0, IDE 1:1, IDE 0:1.
+
+### System calls for user programs
+
+A program calls the kernel with `int 0x80`: the number in `rax`, arguments in `rbx`, `rcx`, `rdx`,
+`rsi`. The result comes back in `rax`; a negative value is an error. The Rust wrappers are in
+`welcome_app/src/syscall/`, and `notes.rs` uses most of them.
+
+| Nr | Call | Arguments | Returns |
+|----|------|-----------|---------|
+| 1 | write | text, length | bytes written |
+| 2 | write line | text, length | bytes written |
+| 3 | clear screen | | |
+| 4 | read line | buffer, length | bytes read; waits for Enter |
+| 10 | write file | path, length, data, length | bytes written |
+| 11 | read file | path, length, buffer, length | file length |
+| 12 | delete file | path, length | |
+| 13 | list folder | path, length, buffer, length | bytes; one name per line, folders end with `/` |
+| 20 | exit | exit code | does not return |
+| 21 | process id | | the id |
+
+File paths are the same as in the shell, so a program can read from `/cdrom/...`; CDs are
+read-only (error -30).
 
 ## Running on real hardware
 

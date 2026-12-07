@@ -1,6 +1,6 @@
 use super::{
     helpers,
-    types::{SyscallArgs, SyscallReturn},
+    types::{SyscallArgs, SyscallError, SyscallReturn},
 };
 
 pub fn write(args: &SyscallArgs, newline: bool) -> SyscallReturn {
@@ -19,7 +19,7 @@ pub fn write(args: &SyscallArgs, newline: bool) -> SyscallReturn {
     };
 
     if newline {
-        console.writeline(text);
+        console.write_line(text);
     } else {
         console.write(text);
     }
@@ -34,4 +34,18 @@ pub fn clear() -> SyscallReturn {
         }
         Err(err) => SyscallReturn::error(err),
     }
+}
+
+/// Read one line from the keyboard into the buffer (arg0 = pointer, arg1 = length). Blocks
+/// until Enter. Returns the number of bytes, without the newline.
+pub fn read_line(args: &SyscallArgs) -> SyscallReturn {
+    let buffer = match unsafe { helpers::bytes_from_raw_mut(args.arg0, args.arg1 as usize) } {
+        Ok(bytes) => bytes,
+        Err(err) => return SyscallReturn::error(err),
+    };
+    if buffer.is_empty() {
+        return SyscallReturn::error(SyscallError::BufferTooSmall);
+    }
+    let len = crate::services::console::read_line_plain(buffer);
+    SyscallReturn::value(len as u64)
 }

@@ -106,13 +106,16 @@ fn run(name: &str, console: &ConsoleClient) {
             return;
         }
     };
+    // The program runs in the foreground: the shell waits until it exits, so the keyboard
+    // belongs to the program meanwhile and its output is not mixed with the prompt.
     match process::spawn_user_process_from_elf(&image) {
-        Ok((handle, task_id)) => console.write_line(&format!(
-            "[APP] {} started as PID {} (task {})",
-            name,
-            handle.id().raw(),
-            task_id.0
-        )),
+        Ok((handle, _task)) => {
+            drop(image);
+            let code = process::wait(handle.id()).unwrap_or(0);
+            if code != 0 {
+                console.write_line(&format!("[APP] {} exited with code {}", name, code));
+            }
+        }
         Err(err) => console.write_line(&format!("[APP] failed to start {}: {:?}", name, err)),
     }
 }

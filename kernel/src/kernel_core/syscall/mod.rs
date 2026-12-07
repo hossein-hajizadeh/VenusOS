@@ -15,9 +15,11 @@ pub fn handle(args: &SyscallArgs) -> SyscallReturn {
         SyscallNumber::ConsoleWrite => console::write(args, false),
         SyscallNumber::ConsoleWriteLine => console::write(args, true),
         SyscallNumber::ConsoleClear => console::clear(),
+        SyscallNumber::ConsoleReadLine => console::read_line(args),
         SyscallNumber::FsWrite => fs::write(args),
         SyscallNumber::FsRead => fs::read(args),
         SyscallNumber::FsDelete => fs::delete(args),
+        SyscallNumber::FsList => fs::list(args),
         SyscallNumber::ProcessExit => process::exit(args),
         SyscallNumber::ProcessGetPid => process::get_pid(args),
     }
