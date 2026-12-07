@@ -5,11 +5,11 @@ use x86_64::VirtAddr;
 pub fn schedule(requeue_current: bool) {
     let were_enabled = x86_64::instructions::interrupts::are_enabled();
     unsafe {
-        schedule_impl(requeue_current, were_enabled, false);
+        schedule_impl(requeue_current, were_enabled);
     }
 }
 
-pub unsafe fn schedule_impl(requeue_current: bool, were_enabled: bool, from_interrupt: bool) {
+pub unsafe fn schedule_impl(requeue_current: bool, were_enabled: bool) {
     x86_64::instructions::interrupts::disable();
 
     reclaim_finished();
@@ -55,10 +55,12 @@ pub unsafe fn schedule_impl(requeue_current: bool, were_enabled: bool, from_inte
         return;
     }
 
-    let enable_on_switch = were_enabled || from_interrupt;
-    if enable_on_switch {
-        x86_64::instructions::interrupts::enable();
-    }
+    // Interrupts stay off through the switch. They used to be switched on here, before
+    // CURRENT_TASK and the task states were in step with the stack in use: a timer tick in that
+    // window ran the scheduler again on top of this one, and the task being switched out ended
+    // up marked Running but in no queue, so it never ran again. Each task puts back its own
+    // interrupt state once it runs again: below for a task that called schedule, iretq for a
+    // task stopped in an interrupt, thread_trampoline for a new task.
 
     let _prev_pid = prev.and_then(|id| TASKS[id].as_ref().map(|t| t.process.id().raw()));
     let _next_pid = TASKS[next_id]

@@ -100,7 +100,8 @@ pub fn preempt() {
         return;
     }
     unsafe {
-        schedule::schedule_impl(true, false, true);
+        // Called from the timer interrupt: interrupts are off, and iretq turns them back on.
+        schedule::schedule_impl(true, false);
     }
 }
 
