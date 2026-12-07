@@ -42,6 +42,8 @@ pub struct ElfLoadResult {
     pub program_headers: Option<u64>,
     /// Number of program headers (auxv `AT_PHNUM`).
     pub program_header_count: u16,
+    /// The first page above the program's segments; its heap (`brk`) starts here.
+    pub end: u64,
 }
 
 /// Size of one program header (auxv `AT_PHENT`).
@@ -106,6 +108,7 @@ pub fn load_elf_image(space: &AddressSpace, image: &[u8]) -> Result<ElfLoadResul
     );
 
     let mut program_headers = None;
+    let mut end = 0u64;
     for header_result in header.program_headers(image)? {
         let mut ph = header_result?;
         if ph.kind != PT_LOAD {
@@ -116,6 +119,7 @@ pub fn load_elf_image(space: &AddressSpace, image: &[u8]) -> Result<ElfLoadResul
             .checked_add(base)
             .ok_or(ElfLoadError::AddressOverflow)?;
         map_segment(space, image, &ph)?;
+        end = end.max(align_up(ph.virt_addr + ph.mem_size, PAGE_SIZE));
         // The segment that holds the program headers in the file also holds them in memory.
         let phoff = header.program_header_offset;
         if phoff >= ph.offset && phoff < ph.offset + ph.file_size {
@@ -127,6 +131,7 @@ pub fn load_elf_image(space: &AddressSpace, image: &[u8]) -> Result<ElfLoadResul
         entry: VirtAddr::new(entry),
         program_headers,
         program_header_count: header.program_header_count,
+        end,
     })
 }
 

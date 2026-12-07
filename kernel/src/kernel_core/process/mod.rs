@@ -13,7 +13,8 @@ pub mod user_processes_test;
 
 use crate::kernel_core::scheduler::{self, TaskId};
 pub use address_space::{
-    AddressSpace, AddressSpaceError, DEFAULT_USER_STACK_SIZE, DEFAULT_USER_STACK_TOP, USER_VIRT_BASE, USER_VIRT_END,
+    AddressSpace, AddressSpaceError, DEFAULT_USER_STACK_SIZE, DEFAULT_USER_STACK_TOP,
+    USER_VIRT_BASE, USER_VIRT_END,
 };
 pub use types::{ExitStatus, ProcessError, ProcessId, ProcessInfo, ProcessState};
 
@@ -31,6 +32,8 @@ struct ProcessRecord {
     exit_status: Option<ExitStatus>,
     entry_point: Option<VirtAddr>,
     stack_pointer: Option<VirtAddr>,
+    /// The first page above the loaded program (where its heap starts).
+    program_end: u64,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -66,6 +69,7 @@ pub fn create_process(space: AddressSpace) -> Result<ProcessHandle, ProcessError
                 exit_status: None,
                 entry_point: None,
                 stack_pointer: None,
+                program_end: 0,
             });
             return Ok(ProcessHandle::new(pid));
         }
@@ -93,13 +97,19 @@ fn lookup(id: ProcessId) -> Option<ProcessRecord> {
     None
 }
 
-fn set_user_entry(id: ProcessId, entry: VirtAddr, stack: VirtAddr) -> Result<(), ProcessError> {
+fn set_user_entry(
+    id: ProcessId,
+    entry: VirtAddr,
+    stack: VirtAddr,
+    program_end: u64,
+) -> Result<(), ProcessError> {
     let mut table = PROCESS_TABLE.lock();
     for record in table.iter_mut() {
         if let Some(proc) = record {
             if proc.id == id {
                 proc.entry_point = Some(entry);
                 proc.stack_pointer = Some(stack);
+                proc.program_end = program_end;
                 return Ok(());
             }
         }
@@ -117,6 +127,12 @@ fn user_entry_info(id: ProcessId) -> Option<(VirtAddr, VirtAddr)> {
         }
     }
     None
+}
+
+/// The first page above the current process's program, where its heap starts.
+pub fn current_program_end() -> Option<u64> {
+    let id = get_current_process()?.id();
+    lookup(id).map(|record| record.program_end)
 }
 
 fn next_pid() -> ProcessId {
@@ -197,7 +213,7 @@ pub fn create_user_process_from_elf(
     let stack = VirtAddr::new(stack);
 
     let handle = create_process(address_space)?;
-    set_user_entry(handle.id(), load_info.entry, stack)
+    set_user_entry(handle.id(), load_info.entry, stack, load_info.end)
         .map_err(|_| ProcessError::ProcessNotFound)?;
     Ok(LoadedUserProcess {
         handle,
@@ -328,6 +344,9 @@ pub fn process_exit(exit_code: i32) -> ! {
 }
 
 fn cleanup_process_resources(process_id: ProcessId) {
+    // Files a C program left open (their data is already on the disk).
+    crate::kernel_core::syscall::linux::release_process(process_id.raw());
+
     // Clean up address space
     if let Err(err) = cleanup_address_space(process_id) {
         crate::trace_warn!(

@@ -64,6 +64,17 @@ pub fn translate_in_space(root: PhysFrame, addr: u64) -> Option<(PhysAddr, PageT
     }
 }
 
+/// Remove the page at `virt_addr` from the page tables under `root` and return its frame (the
+/// caller frees it). The TLB entry is dropped too, in case `root` is the active space.
+pub fn unmap_in_space(root: PhysFrame, virt_addr: u64) -> Option<PhysFrame> {
+    let table = unsafe { root_table_from_frame(root) };
+    let mut mapper = unsafe { OffsetPageTable::new(table, VirtAddr::new(0)) };
+    let page = Page::<Size4KiB>::containing_address(VirtAddr::new(virt_addr));
+    let (frame, flush) = mapper.unmap(page).ok()?;
+    flush.flush();
+    Some(frame)
+}
+
 pub fn map_frame_in_space(
     root: PhysFrame,
     virt_addr: u64,
