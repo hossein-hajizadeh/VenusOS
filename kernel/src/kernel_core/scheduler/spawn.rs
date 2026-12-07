@@ -57,9 +57,20 @@ pub fn spawn_idle() -> Result<TaskId, super::task::SpawnError> {
     spawn_task(idle_thread, process::kernel_process(), false)
 }
 
+/// Runs when nothing else can. It hands the CPU to any task that is ready and sleeps only when
+/// there is none; it used to sleep first, which held up every task behind it until the next
+/// timer tick.
 fn idle_thread() {
+    use x86_64::instructions::interrupts;
     loop {
-        x86_64::instructions::hlt();
         super::yield_now();
+        interrupts::disable();
+        // Interrupts come back on in the same instruction as hlt, so a task made ready between
+        // the check and hlt still wakes us.
+        if unsafe { super::READY_QUEUE.is_empty() } {
+            interrupts::enable_and_hlt();
+        } else {
+            interrupts::enable();
+        }
     }
 }

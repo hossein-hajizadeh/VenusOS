@@ -432,11 +432,11 @@ pub fn is_running(id: ProcessId) -> bool {
 }
 
 /// Block the calling kernel thread until the process has exited, and return its exit code.
-/// Other threads keep running while we wait.
+/// Other threads keep running while we wait; when none of them can run, the idle task halts
+/// the CPU, so there is no `hlt` here (it would hold the prompt back until the next tick).
 pub fn wait(id: ProcessId) -> Option<i32> {
     while is_running(id) {
         scheduler::yield_now();
-        x86_64::instructions::hlt();
     }
     EXIT_CODES
         .lock()
