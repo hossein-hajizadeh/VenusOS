@@ -20,6 +20,7 @@ const REG_ICR_HIGH: u32 = 0x310;
 const REG_LVT_TIMER: u32 = 0x320;
 const REG_LVT_ERROR: u32 = 0x370;
 const REG_TIMER_INIT: u32 = 0x380;
+const REG_TIMER_CURRENT: u32 = 0x390;
 const REG_TIMER_DIVIDE: u32 = 0x3E0;
 
 pub fn init() {
@@ -49,6 +50,28 @@ pub fn configure_timer(vector: u8, initial_count: u32, divide: u8, periodic: boo
         }
         write(REG_LVT_TIMER, lvt);
         write(REG_TIMER_INIT, initial_count);
+    }
+}
+
+/// Start the timer counting down from `initial_count` with its interrupt masked, for
+/// measuring how fast it runs.
+pub fn start_masked_countdown(initial_count: u32, divide: u8) {
+    unsafe {
+        write(REG_TIMER_DIVIDE, (divide & 0x0F) as u32);
+        write(REG_LVT_TIMER, 0x0001_0000); // masked, one-shot
+        write(REG_TIMER_INIT, initial_count);
+    }
+}
+
+/// The timer's current count.
+pub fn timer_current() -> u32 {
+    unsafe { read(REG_TIMER_CURRENT) }
+}
+
+/// Stop the timer.
+pub fn stop_timer() {
+    unsafe {
+        write(REG_TIMER_INIT, 0);
     }
 }
 

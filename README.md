@@ -13,7 +13,8 @@ The name is a tribute to my wife, Venus.
 
 - Boots through GRUB (Multiboot2), switches from 32-bit protected mode into long mode
 - GDT, TSS and IDT setup, CPU exception handlers with page-fault diagnostics
-- Local APIC / IO APIC, APIC timer, legacy PIC handling
+- Local APIC / IO APIC, legacy PIC handling; the APIC timer is measured against the PIT at
+  boot and gives a 10 ms tick
 - Physical memory: bitmap frame allocator built from the Multiboot2 memory map
 - Virtual memory: 4-level paging, per-process address spaces
 - Kernel heap: bump allocator during boot, then a free-list allocator
