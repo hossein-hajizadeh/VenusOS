@@ -38,7 +38,17 @@ pub fn init(summary: &BootSummary) {
         return;
     }
 
-    let reserved = kernel_reserved_end().max(heap::heap_end_addr() as u64);
+    // GRUB puts boot modules right after the kernel; keep the frame allocator away from them
+    // until they have been copied into the heap.
+    let modules_end = summary
+        .modules()
+        .iter()
+        .map(|module| align_up(module.end, Size4KiB::SIZE))
+        .max()
+        .unwrap_or(0);
+    let reserved = kernel_reserved_end()
+        .max(heap::heap_end_addr() as u64)
+        .max(modules_end);
     frames::bootstrap(summary, reserved);
 
     let offset = VirtAddr::new(0);

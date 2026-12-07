@@ -20,7 +20,8 @@ The name is a tribute to my wife, Venus.
 - DMA buffers and MMIO register helpers
 - Preemptive round-robin scheduler with kernel threads
 - User mode (ring 3) processes, `int 0x80` system calls
-- ELF64 loader; a separate user program (`welcome_app`) is embedded into the kernel and started from the shell
+- ELF64 loader and user programs started from the shell with `app list` / `app run <name>`:
+  `welcome` is embedded in the kernel, `hello` is loaded by GRUB as a Multiboot2 module
 - PCI enumeration, ATA PIO disk driver
 - VenusFS: a small custom filesystem with a mount table
 - VGA text console and a linear framebuffer console with a bitmap font
@@ -52,7 +53,8 @@ kernel/
     services/         console service, shell and its commands, status bar
     runtime_testing/  in-kernel test suites
     libs/             trace, syscall wrappers, small utilities
-welcome_app/          a user-space program built separately and embedded in the kernel
+welcome_app/          user-space programs: `welcome` (embedded in the kernel) and `src/bin/hello.rs`
+                      (shipped as a GRUB module)
 ```
 
 ## Building
@@ -72,6 +74,16 @@ make run          # boots it in QEMU with an IDE disk image
 
 The toolchain is pinned in `rust-toolchain.toml`, because newer nightlies no longer build the
 `x86_64` crate version used here.
+
+### Adding a user program without rebuilding the kernel
+
+1. Add `welcome_app/src/bin/<name>.rs` (copy `hello.rs`).
+2. Add the name to `MODULE_APPS` in the `Makefile`.
+3. Add `module2 /boot/apps/<name>.elf <name>` to `boot/grub.cfg`.
+4. `make iso`, boot, then `app list` and `app run <name>`.
+
+GRUB loads each module into memory next to the kernel; the kernel finds them in the Multiboot2
+boot information, copies them into its heap and registers them by name.
 
 ## Running on real hardware
 

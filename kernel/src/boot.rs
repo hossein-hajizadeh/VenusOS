@@ -91,6 +91,7 @@ pub fn boot_kernel(multiboot_magic: u32, multiboot_info_addr: u64) -> ! {
     }
     arch::x86_64::init();
     memory::init(&boot_summary);
+    crate::kernel_core::process::apps::register_boot_modules(boot_summary.modules());
 
     start_runtime();
 }

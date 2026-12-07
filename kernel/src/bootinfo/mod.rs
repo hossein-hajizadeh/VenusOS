@@ -3,9 +3,11 @@ use core::{mem, slice, str};
 const MULTIBOOT2_MAGIC: u32 = 0x36d7_6289;
 const TAG_END: u32 = 0;
 const TAG_CMDLINE: u32 = 1;
+const TAG_MODULE: u32 = 3;
 const TAG_FRAMEBUFFER: u32 = 8;
 const TAG_MEMORY_MAP: u32 = 6;
 const MAX_MEMORY_REGIONS: usize = 32;
+const MAX_MODULES: usize = 8;
 
 #[repr(C, packed)]
 struct TagHeader {
@@ -27,6 +29,14 @@ struct MemoryMapEntry {
     len: u64,
     typ: u32,
     reserved: u32,
+}
+
+#[repr(C, packed)]
+struct ModuleTag {
+    header: TagHeader,
+    mod_start: u32,
+    mod_end: u32,
+    // zero-terminated command line follows
 }
 
 #[repr(C, packed)]
@@ -53,6 +63,24 @@ impl MemoryRegion {
     }
 }
 
+/// A file GRUB loaded next to the kernel (`module2 <path> <cmdline>` in grub.cfg).
+#[derive(Clone, Copy)]
+pub struct BootModule {
+    pub start: u64,
+    pub end: u64,
+    pub cmdline: &'static str,
+}
+
+impl BootModule {
+    const fn empty() -> Self {
+        BootModule {
+            start: 0,
+            end: 0,
+            cmdline: "",
+        }
+    }
+}
+
 #[derive(Clone, Copy)]
 pub struct FramebufferInfo {
     pub addr: u64,
@@ -70,6 +98,8 @@ pub struct BootSummary {
     pub framebuffer: Option<FramebufferInfo>,
     memory_regions: [MemoryRegion; MAX_MEMORY_REGIONS],
     memory_region_count: usize,
+    modules: [BootModule; MAX_MODULES],
+    module_count: usize,
 }
 
 impl BootSummary {
@@ -81,11 +111,17 @@ impl BootSummary {
             framebuffer: None,
             memory_regions: [MemoryRegion::empty(); MAX_MEMORY_REGIONS],
             memory_region_count: 0,
+            modules: [BootModule::empty(); MAX_MODULES],
+            module_count: 0,
         }
     }
 
     pub fn usable_regions(&self) -> &[MemoryRegion] {
         &self.memory_regions[..self.memory_region_count]
+    }
+
+    pub fn modules(&self) -> &[BootModule] {
+        &self.modules[..self.module_count]
     }
 
     fn push_region(&mut self, start: u64, len: u64) {
@@ -121,6 +157,8 @@ unsafe fn parse_info(base_ptr: *const u8) -> BootSummary {
         framebuffer: None,
         memory_regions: [MemoryRegion::empty(); MAX_MEMORY_REGIONS],
         memory_region_count: 0,
+        modules: [BootModule::empty(); MAX_MODULES],
+        module_count: 0,
     };
 
     while offset < total_size {
@@ -134,6 +172,7 @@ unsafe fn parse_info(base_ptr: *const u8) -> BootSummary {
             TAG_CMDLINE => {
                 summary.command_line = parse_cmdline(tag_ptr, header.size as usize);
             }
+            TAG_MODULE => parse_module(tag_ptr, header.size as usize, &mut summary),
             TAG_FRAMEBUFFER => parse_framebuffer(tag_ptr, header.size as usize, &mut summary),
             TAG_MEMORY_MAP => parse_memory_map(tag_ptr, header.size as usize, &mut summary),
             _ => {}
@@ -159,6 +198,25 @@ fn parse_cmdline(tag_ptr: *const u8, size: usize) -> Option<&'static str> {
     let bytes: &'static [u8] = unsafe { slice::from_raw_parts(str_ptr, bytes_len) };
     let end = bytes.iter().position(|&b| b == 0).unwrap_or(bytes_len);
     str::from_utf8(&bytes[..end]).ok()
+}
+
+fn parse_module(tag_ptr: *const u8, size: usize, summary: &mut BootSummary) {
+    if size < mem::size_of::<ModuleTag>() || summary.module_count >= MAX_MODULES {
+        return;
+    }
+
+    let tag = unsafe { &*(tag_ptr as *const ModuleTag) };
+    let str_ptr = unsafe { tag_ptr.add(mem::size_of::<ModuleTag>()) };
+    let str_len = size - mem::size_of::<ModuleTag>();
+    let bytes: &'static [u8] = unsafe { slice::from_raw_parts(str_ptr, str_len) };
+    let end = bytes.iter().position(|&b| b == 0).unwrap_or(str_len);
+
+    summary.modules[summary.module_count] = BootModule {
+        start: tag.mod_start as u64,
+        end: tag.mod_end as u64,
+        cmdline: str::from_utf8(&bytes[..end]).unwrap_or(""),
+    };
+    summary.module_count += 1;
 }
 
 fn parse_memory_map(tag_ptr: *const u8, size: usize, summary: &mut BootSummary) {
