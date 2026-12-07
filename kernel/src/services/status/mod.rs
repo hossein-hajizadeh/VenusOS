@@ -1,6 +1,11 @@
 use crate::{kernel_core::scheduler, services::console::ConsoleClient};
 use core::str;
 
+/// The "ticks: N" counter in the top right corner. Switched off for now; set this to `true`
+/// to show it again.
+pub const ENABLED: bool = false;
+
+#[allow(dead_code)] // only spawned when ENABLED is true
 pub fn status_thread() {
     const ROW: usize = 0;
     const LABEL: &str = "ticks: ";

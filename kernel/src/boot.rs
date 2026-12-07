@@ -42,7 +42,9 @@ pub fn start_runtime() -> ! {
     trace_info!("[BOOT] Interrupts enabled, starting scheduler");
 
     scheduler::spawn(services::shell::start).expect("failed to create shell thread");
-    scheduler::spawn(services::status::status_thread).expect("failed to create status thread");
+    if services::status::ENABLED {
+        scheduler::spawn(services::status::status_thread).expect("failed to create status thread");
+    }
     scheduler::start();
 }
 
