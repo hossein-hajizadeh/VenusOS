@@ -1,6 +1,7 @@
 use alloc::{format, string::String, vec::Vec};
 
 use crate::{
+    fs,
     kernel_core::process::{self, apps},
     services::{
         console::ConsoleClient,
@@ -27,6 +28,20 @@ impl CommandHandler for AppCommand {
         match args {
             ["list"] | ["ls"] => list(console),
             ["run", name] => run(name, console),
+            ["install", what] => match apps::install(what) {
+                Ok(path) => {
+                    let name = fs::file_name(&path).trim_end_matches(".elf");
+                    console.write_line(&format!(
+                        "Installed to {} (run it with: app run {})",
+                        path, name
+                    ));
+                }
+                Err(err) => print_app_error(console, what, err),
+            },
+            ["remove", name] => match apps::remove(name) {
+                Ok(path) => console.write_line(&format!("Removed {}", path)),
+                Err(err) => print_app_error(console, name, err),
+            },
             _ => {
                 console.write_line("Usage:");
                 console.write_line("  app list         - show available programs");
@@ -34,6 +49,9 @@ impl CommandHandler for AppCommand {
                 console.write_line(
                     "  app run <path>   - run an ELF file: /cdromN/... is a CD, else the disk",
                 );
+                console
+                    .write_line("  app install <path|name> - copy a program to /apps on the disk");
+                console.write_line("  app remove <name>       - delete an installed program");
             }
         }
         Ok(())
@@ -83,15 +101,8 @@ fn list(console: &ConsoleClient) {
 fn run(name: &str, console: &ConsoleClient) {
     let image = match apps::load(name) {
         Ok(image) => image,
-        Err(apps::AppError::UnknownName) => {
-            console.write_line(&format!(
-                "'{}' is not in app list; give a path, e.g. /cdrom/apps/fib.elf",
-                name
-            ));
-            return;
-        }
-        Err(apps::AppError::File(err)) => {
-            super::fs::print_error(console, name, err);
+        Err(err) => {
+            print_app_error(console, name, err);
             return;
         }
     };
@@ -103,5 +114,15 @@ fn run(name: &str, console: &ConsoleClient) {
             task_id.0
         )),
         Err(err) => console.write_line(&format!("[APP] failed to start {}: {:?}", name, err)),
+    }
+}
+
+fn print_app_error(console: &ConsoleClient, name: &str, err: apps::AppError) {
+    match err {
+        apps::AppError::UnknownName => console.write_line(&format!(
+            "'{}' is not in app list; give a path, e.g. /cdrom/apps/fib.elf",
+            name
+        )),
+        apps::AppError::File(err) => super::fs::print_error(console, name, err),
     }
 }

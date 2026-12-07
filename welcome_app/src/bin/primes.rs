@@ -13,7 +13,7 @@ use syscall::{console, process};
 /// that programs can come from any CD drive, not only the one VenusOS booted from.
 #[export_name = "_start"]
 pub extern "C" fn start() -> ! {
-    let _ = console::write_line("primes: loaded from the apps CD");
+    let _ = console::write_line("primes: the prime numbers below 100");
     for n in 2u64..100 {
         if (2..n).take_while(|d| d * d <= n).all(|d| n % d != 0) {
             let mut buf = [0u8; 20];

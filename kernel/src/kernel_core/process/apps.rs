@@ -6,8 +6,9 @@ use spin::Once;
 use super::bundled_apps;
 use crate::{bootinfo::BootModule, fs, trace_info, trace_warn};
 
-/// Folder that `app list` scans on every CD; `<name>.elf` there runs as `app run <name>`.
-pub const CDROM_APP_DIR: &str = "/apps";
+/// Folder that `app list` scans on the disk and on every CD; `<name>.elf` there runs as
+/// `app run <name>`. `app install` copies programs into it on the disk.
+pub const APP_DIR: &str = "/apps";
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum AppSource {
@@ -17,6 +18,8 @@ pub enum AppSource {
     BootModule,
     /// A file in /cdromN/apps, read from CD drive N when it is started.
     Cdrom(usize),
+    /// A file in /apps on the disk, put there by `app install`.
+    Disk,
 }
 
 impl AppSource {
@@ -25,6 +28,7 @@ impl AppSource {
             AppSource::Builtin => String::from("built-in"),
             AppSource::BootModule => String::from("boot module"),
             AppSource::Cdrom(drive) => format!("cdrom{}", drive),
+            AppSource::Disk => String::from("disk"),
         }
     }
 }
@@ -94,8 +98,9 @@ pub struct AppInfo {
     pub path: Option<String>,
 }
 
-/// Every program `app run <name>` knows by name: built-in, boot modules and the `apps` folder
-/// of every CD. When two have the same name, the first one wins.
+/// Every program `app run <name>` knows by name: built-in, boot modules, then the `apps`
+/// folder on the disk and on every CD. When two have the same name, the first one wins, so an
+/// installed copy is used before the one on the CD.
 pub fn list() -> Vec<AppInfo> {
     let mut apps: Vec<AppInfo> = BUILTIN
         .iter()
@@ -107,23 +112,31 @@ pub fn list() -> Vec<AppInfo> {
             path: None,
         })
         .collect();
+    collect_folder(&mut apps, String::from(APP_DIR), AppSource::Disk);
     for (drive, (cdrom, _)) in fs::cdrom_drives().into_iter().enumerate() {
-        let dir = format!("/{}{}", cdrom, CDROM_APP_DIR);
-        let Ok(entries) = fs::list_dir(&dir) else {
-            continue;
-        };
-        for entry in entries.iter().filter(|e| !e.is_dir) {
-            if let Some(name) = entry.name.strip_suffix(".elf") {
-                apps.push(AppInfo {
-                    name: String::from(name),
-                    source: AppSource::Cdrom(drive),
-                    size: entry.size as usize,
-                    path: Some(format!("{}/{}", dir, entry.name)),
-                });
-            }
-        }
+        collect_folder(
+            &mut apps,
+            format!("/{}{}", cdrom, APP_DIR),
+            AppSource::Cdrom(drive),
+        );
     }
     apps
+}
+
+fn collect_folder(apps: &mut Vec<AppInfo>, dir: String, source: AppSource) {
+    let Ok(entries) = fs::list_dir(&dir) else {
+        return;
+    };
+    for entry in entries.iter().filter(|e| !e.is_dir) {
+        if let Some(name) = entry.name.strip_suffix(".elf") {
+            apps.push(AppInfo {
+                name: String::from(name),
+                source,
+                size: entry.size as usize,
+                path: Some(format!("{}/{}", dir, entry.name)),
+            });
+        }
+    }
 }
 
 #[derive(Debug)]
@@ -155,4 +168,32 @@ pub fn load(name_or_path: &str) -> Result<Cow<'static, [u8]>, AppError> {
         .and_then(|app| app.path)
         .ok_or(AppError::UnknownName)?;
     fs::read_file(&path).map(Cow::Owned).map_err(AppError::File)
+}
+
+/// Copy a program onto the disk into /apps, from a path (usually on a CD) or from a name that
+/// `list` shows. Returns the new path, e.g. `/apps/primes.elf`.
+pub fn install(name_or_path: &str) -> Result<String, AppError> {
+    let from = if name_or_path.contains('/') {
+        String::from(name_or_path)
+    } else {
+        list()
+            .into_iter()
+            .find(|app| app.name == name_or_path && app.source != AppSource::Disk)
+            .and_then(|app| app.path)
+            .ok_or(AppError::UnknownName)?
+    };
+    let mut file = String::from(fs::file_name(&from));
+    if !file.ends_with(".elf") {
+        file.push_str(".elf");
+    }
+    let to = format!("{}/{}", APP_DIR, file);
+    fs::copy_file(&from, &to).map_err(AppError::File)?;
+    Ok(to)
+}
+
+/// Delete an installed program from /apps on the disk.
+pub fn remove(name: &str) -> Result<String, AppError> {
+    let path = format!("{}/{}.elf", APP_DIR, name);
+    fs::delete_file(&path).map_err(AppError::File)?;
+    Ok(path)
 }

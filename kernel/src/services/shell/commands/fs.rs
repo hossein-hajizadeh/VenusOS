@@ -20,7 +20,7 @@ impl CommandHandler for FsCommand {
     }
 
     fn description(&self) -> &'static str {
-        "File commands: ls, cat, write, delete, format (/cdromN/... are CDs)"
+        "File commands: ls, cat, write, copy, move, rename, delete, format"
     }
 
     fn execute(&self, args: &[&str], console: &ConsoleClient) -> CommandResult {
@@ -36,7 +36,20 @@ impl CommandHandler for FsCommand {
                     "File written",
                 );
             }
-            ["delete", path] => report(console, fs::delete_file(path), "File deleted"),
+            ["delete" | "rm", path] => report(console, fs::delete_file(path), "File deleted"),
+            ["copy" | "cp", from, to] => copy(from, to, console),
+            ["move" | "mv" | "cut", from, to] => {
+                let to = target_path(from, to);
+                report(console, fs::rename(from, &to), &format!("Moved to {}", to));
+            }
+            ["rename", from, new_name] => {
+                let to = rename_target(from, new_name);
+                report(
+                    console,
+                    fs::rename(from, &to),
+                    &format!("Renamed to {}", to),
+                );
+            }
             ["format"] => report(
                 console,
                 fs::venusfs::format().map_err(fs::Error::Disk),
@@ -50,6 +63,14 @@ impl CommandHandler for FsCommand {
                 console.write_line("  fs cat <path>          - print a text file");
                 console.write_line("  fs write <path> <text> - write a file on the disk");
                 console.write_line("  fs delete <path>       - delete a file on the disk");
+                console.write_line(
+                    "  fs copy <from> <to>    - copy a file to the disk (also from a CD)",
+                );
+                console
+                    .write_line("  fs move <from> <to>    - move a file on the disk (also: cut)");
+                console.write_line("  fs rename <path> <new> - rename a file in its folder");
+                console
+                    .write_line("  <to> can be a folder: fs copy /cdrom1/apps/primes.elf /apps/");
                 console.write_line("  fs format              - format the disk");
             }
         }
@@ -60,6 +81,9 @@ impl CommandHandler for FsCommand {
         const COMMAND_VARIANTS: &[&str] = &[
             "fs format",
             "fs delete",
+            "fs copy /cdrom/apps/fib.elf /apps/",
+            "fs move",
+            "fs rename",
             "fs write a.txt this is a test",
             "fs ls /cdrom/apps",
             "fs cat /cdrom/readme.txt",
@@ -103,6 +127,34 @@ fn cat(path: &str, console: &ConsoleClient) {
     }
 }
 
+fn copy(from: &str, to: &str, console: &ConsoleClient) {
+    let to = target_path(from, to);
+    match fs::copy_file(from, &to) {
+        Ok(bytes) => console.write_line(&format!("Copied {} bytes to {}", bytes, to)),
+        Err(err) => print_error(console, from, err),
+    }
+}
+
+/// `to` ending in `/` or naming a folder means "into that folder, same file name".
+pub(super) fn target_path(from: &str, to: &str) -> String {
+    if to.ends_with('/') || fs::is_dir(to) {
+        format!("{}/{}", to.trim_end_matches('/'), fs::file_name(from))
+    } else {
+        String::from(to)
+    }
+}
+
+/// `fs rename /apps/a.elf b.elf` keeps the folder: the new path is `/apps/b.elf`.
+fn rename_target(from: &str, new_name: &str) -> String {
+    if new_name.contains('/') {
+        return String::from(new_name);
+    }
+    match from.trim_end_matches('/').rsplit_once('/') {
+        Some((folder, _)) => format!("{}/{}", folder, new_name),
+        None => String::from(new_name),
+    }
+}
+
 fn report(console: &ConsoleClient, result: Result<(), fs::Error>, done: &str) {
     match result {
         Ok(()) => console.write_line(done),
@@ -122,6 +174,8 @@ pub(super) fn print_error(console: &ConsoleClient, path: &str, err: fs::Error) {
         fs::Error::Disk(FsError::DirectoryFull) => "directory full",
         fs::Error::Disk(FsError::InvalidFileSystem) => "disk not formatted (fs format)",
         fs::Error::Disk(FsError::NoBlockDevice) => "no disk",
+        fs::Error::Disk(FsError::AlreadyExists) => "a file with that name already exists",
+        fs::Error::Disk(FsError::DiskFull) => "disk full",
         fs::Error::Disk(_) => "invalid path",
         fs::Error::Cdrom(IsoError::NoDrive) => "no CD drive",
         fs::Error::Cdrom(IsoError::NotADirectory) => "not a folder",

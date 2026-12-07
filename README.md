@@ -24,7 +24,8 @@ The name is a tribute to my wife, Venus.
   `welcome` is embedded in the kernel, `hello` is loaded by GRUB as a Multiboot2 module and
   `fib` is read from the CD when it is started
 - PCI enumeration, ATA PIO disk driver, ATAPI CD-ROM driver
-- VenusFS: a small custom filesystem with a mount table
+- VenusFS: a small custom filesystem on the disk: 512 files, 48-character names, folders as name
+  prefixes, free space reused; `fs copy`, `fs move`, `fs rename`, `fs delete`
 - Read-only ISO9660 (with Rock Ridge names) for CDs; one path namespace: `/cdrom0/...`,
   `/cdrom1/...` are the CD drives (`/cdrom` is short for `/cdrom0`), every other path is the disk
   (`fs ls /cdrom/apps`, `fs cat /cdrom/readme.txt`)
@@ -95,6 +96,20 @@ is started. `app run` takes a name that `app list` shows, or a path to any ELF f
 A program can also be loaded by GRUB as a Multiboot2 module (`MODULE_APPS` in the `Makefile` and a
 `module2 /boot/apps/<name>.elf <name>` line in `boot/grub.cfg`). GRUB puts it in memory next to the
 kernel; the kernel finds it in the boot information and copies it into its heap.
+
+### Files and installing programs
+
+```
+fs format                                # once, on a new disk
+fs copy /cdrom/readme.txt /docs/         # CD -> disk; a path ending in / is a folder
+fs rename /docs/readme.txt notes.txt     # stays in /docs
+fs move /docs/notes.txt /                # also: fs cut
+fs ls /docs
+app install /cdrom1/apps/primes.elf      # copies to /apps/primes.elf on the disk
+app install fib                          # by name, if app list shows it on a CD
+app run primes                           # the copy on the disk is used first
+app remove primes
+```
 
 ### A second CD with programs
 

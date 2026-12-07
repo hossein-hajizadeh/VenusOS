@@ -13,7 +13,7 @@ use syscall::{console, process};
 /// module: it is a plain file on the CD (/cdrom/apps/fib.elf) that the kernel reads when started.
 #[export_name = "_start"]
 pub extern "C" fn start() -> ! {
-    let _ = console::write_line("fib: loaded from /cdrom/apps/fib.elf");
+    let _ = console::write_line("fib: the first 20 Fibonacci numbers");
     let (mut a, mut b) = (0u64, 1u64);
     for _ in 0..20 {
         let mut buf = [0u8; 20];
