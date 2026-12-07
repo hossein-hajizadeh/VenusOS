@@ -80,6 +80,14 @@ pub fn restore_cell(row: usize, col: usize) {
     console::with_console(|c| c.restore_cell(row, col));
 }
 
+pub(super) fn cursor_left() {
+    console::with_console(|c| c.cursor_left());
+}
+
+pub(super) fn cursor_right() {
+    console::with_console(|c| c.cursor_right());
+}
+
 pub(super) fn write_byte(byte: u8) {
     console::with_console(|c| c.write_byte(byte));
 }

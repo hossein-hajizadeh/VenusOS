@@ -8,6 +8,12 @@ const INPUT_QUEUE_SIZE: usize = 256;
 const HISTORY_UP: u8 = 0x11;
 const HISTORY_DOWN: u8 = 0x14;
 const TAB_KEY: u8 = b'\t';
+// Sent by the keyboard driver for the line editing keys (see drivers/keyboard/layout.rs).
+const KEY_HOME: u8 = 0x01;
+const KEY_LEFT: u8 = 0x02;
+const KEY_DELETE: u8 = 0x04;
+const KEY_END: u8 = 0x05;
+const KEY_RIGHT: u8 = 0x06;
 
 static INPUT_LOCK: AtomicBool = AtomicBool::new(false);
 static mut INPUT_BUFFER: [u8; INPUT_QUEUE_SIZE] = [0; INPUT_QUEUE_SIZE];
@@ -52,16 +58,20 @@ pub fn read_line(prompt: &str, buffer: &mut [u8]) -> usize {
     read_into(buffer, true)
 }
 
-/// Read one line for a user program: echo and backspace work, but there is no shell history
-/// or tab completion. Returns the number of bytes stored (without the newline).
+/// Read one line for a user program: echo and line editing work, but there is no shell
+/// history or tab completion. Returns the number of bytes stored (without the newline).
 pub fn read_line_plain(buffer: &mut [u8]) -> usize {
     read_into(buffer, false)
 }
 
 // INTERNAL
 
+/// Read a line with simple editing. `len` is the length of the text, `pos` is where the cursor
+/// is in it. Left/Right/Home/End move the cursor; typing inserts at the cursor; Backspace and
+/// Delete remove the character before or under it.
 fn read_into(buffer: &mut [u8], interactive: bool) -> usize {
     let mut len = 0usize;
+    let mut pos = 0usize;
     let mut history_cursor: Option<usize> = None;
 
     loop {
@@ -70,20 +80,53 @@ fn read_into(buffer: &mut [u8], interactive: bool) -> usize {
         state::hide_cursor();
         match byte {
             b'\n' => {
+                move_right(len - pos);
                 state::write_byte(b'\n');
                 break;
             }
             b'\x03' => {
+                move_right(len - pos);
                 buffer[0] = b'\x03';
                 state::write("^C\n");
                 return 1;
             }
             b'\x08' | 0x7F => {
-                if len > 0 {
+                if pos > 0 {
+                    buffer.copy_within(pos..len, pos - 1);
+                    len -= 1;
+                    pos -= 1;
+                    history_cursor = None;
+                    move_left(1);
+                    redraw_tail(buffer, pos, len, 1);
+                }
+            }
+            KEY_DELETE => {
+                if pos < len {
+                    buffer.copy_within(pos + 1..len, pos);
                     len -= 1;
                     history_cursor = None;
-                    state::write_byte(b'\x08');
+                    redraw_tail(buffer, pos, len, 1);
                 }
+            }
+            KEY_LEFT => {
+                if pos > 0 {
+                    pos -= 1;
+                    move_left(1);
+                }
+            }
+            KEY_RIGHT => {
+                if pos < len {
+                    pos += 1;
+                    move_right(1);
+                }
+            }
+            KEY_HOME => {
+                move_left(pos);
+                pos = 0;
+            }
+            KEY_END => {
+                move_right(len - pos);
+                pos = len;
             }
             HISTORY_UP if interactive => {
                 let history_len = history::len();
@@ -99,7 +142,7 @@ fn read_into(buffer: &mut [u8], interactive: bool) -> usize {
 
                 if let Some(entry) = history::entry(next_index) {
                     history_cursor = Some(next_index);
-                    replace_current_line(buffer, &mut len, &entry);
+                    replace_current_line(buffer, &mut len, &mut pos, &entry);
                 }
             }
             HISTORY_DOWN if interactive => {
@@ -116,25 +159,32 @@ fn read_into(buffer: &mut [u8], interactive: bool) -> usize {
                 history_cursor = next_cursor;
                 if let Some(idx) = history_cursor {
                     if let Some(entry) = history::entry(idx) {
-                        replace_current_line(buffer, &mut len, &entry);
+                        replace_current_line(buffer, &mut len, &mut pos, &entry);
                     }
                 } else {
-                    replace_current_line(buffer, &mut len, "");
+                    replace_current_line(buffer, &mut len, &mut pos, "");
                 }
             }
             byte if byte.is_ascii() && !byte.is_ascii_control() => {
                 if len < buffer.len() {
-                    buffer[len] = byte;
+                    buffer.copy_within(pos..len, pos + 1);
+                    buffer[pos] = byte;
                     len += 1;
+                    pos += 1;
                     history_cursor = None;
                     state::write_byte(byte);
+                    redraw_tail(buffer, pos, len, 0);
                 }
             }
             TAB_KEY if interactive => {
+                // Completion works on the whole line, so it only runs with the cursor at the end.
+                if pos != len {
+                    continue;
+                }
                 if let Ok(current) = core::str::from_utf8(&buffer[..len]) {
                     if let Some(replacement) = completion::complete(current) {
                         history_cursor = None;
-                        replace_current_line(buffer, &mut len, &replacement);
+                        replace_current_line(buffer, &mut len, &mut pos, &replacement);
                     }
                 }
             }
@@ -145,16 +195,46 @@ fn read_into(buffer: &mut [u8], interactive: bool) -> usize {
     len
 }
 
-fn replace_current_line(buffer: &mut [u8], len: &mut usize, entry: &str) {
-    while *len > 0 {
-        *len -= 1;
-        state::write_byte(b'\x08');
-    }
-
+/// Replace the whole line with `entry` and put the cursor at its end.
+fn replace_current_line(buffer: &mut [u8], len: &mut usize, pos: &mut usize, entry: &str) {
+    move_left(*pos);
+    let old_len = *len;
+    *len = 0;
     for &byte in entry.as_bytes().iter().take(buffer.len()) {
         buffer[*len] = byte;
         *len += 1;
         state::write_byte(byte);
+    }
+    *pos = *len;
+    // Blank out what is left of a longer old line.
+    let extra = old_len.saturating_sub(*len);
+    for _ in 0..extra {
+        state::write_byte(b' ');
+    }
+    move_left(extra);
+}
+
+/// Write `buffer[from..len]` at the cursor, blank `extra` cells after it (characters that were
+/// removed), and move the cursor back to where the text at `from` starts.
+fn redraw_tail(buffer: &[u8], from: usize, len: usize, extra: usize) {
+    for &byte in &buffer[from..len] {
+        state::write_byte(byte);
+    }
+    for _ in 0..extra {
+        state::write_byte(b' ');
+    }
+    move_left(len - from + extra);
+}
+
+fn move_left(cells: usize) {
+    for _ in 0..cells {
+        state::cursor_left();
+    }
+}
+
+fn move_right(cells: usize) {
+    for _ in 0..cells {
+        state::cursor_right();
     }
 }
 

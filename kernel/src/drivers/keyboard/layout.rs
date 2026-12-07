@@ -7,6 +7,12 @@ pub fn map(code: KeyCode) -> Option<char> {
         KeyCode::PageDown => Some('\x13'),
         KeyCode::ArrowUp => Some('\x11'),
         KeyCode::ArrowDown => Some('\x14'),
+        // Line editing keys, as the control characters that Emacs-style editors use.
+        KeyCode::ArrowLeft => Some('\x02'),
+        KeyCode::ArrowRight => Some('\x06'),
+        KeyCode::Home => Some('\x01'),
+        KeyCode::End => Some('\x05'),
+        KeyCode::Delete => Some('\x04'),
         KeyCode::Char(c) => scancode_to_char(c, shift()),
     }
 }

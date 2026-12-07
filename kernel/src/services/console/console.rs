@@ -282,6 +282,26 @@ impl Console {
         }
     }
 
+    /// Move the cursor one cell left without changing the text, to the end of the previous row
+    /// at the start of a row.
+    pub(super) fn cursor_left(&mut self) {
+        if self.col > 0 {
+            self.col -= 1;
+        } else if self.row > 0 {
+            self.row -= 1;
+            self.col = console_width() - 1;
+        }
+    }
+
+    /// Move the cursor one cell right without changing the text.
+    pub(super) fn cursor_right(&mut self) {
+        self.col += 1;
+        if self.col >= console_width() {
+            self.col = 0;
+            self.row = (self.row + 1).min(console_height() - 1);
+        }
+    }
+
     pub(super) fn advance(&mut self) {
         self.col += 1;
         if self.col >= console_width() {

@@ -33,7 +33,8 @@ The name is a tribute to my wife, Venus.
 - VGA text console and a linear framebuffer console with a bitmap font
 - PS/2 keyboard and mouse (with a cursor on the framebuffer; the mouse is switched off for now,
   `MOUSE_ENABLED` in `drivers/mouse/mod.rs`), serial port (COM1)
-- An interactive shell with history and tab completion
+- An interactive shell with history, tab completion and line editing (Left/Right, Home/End,
+  Backspace and Delete anywhere in the line; programs get the same editing in `read_line`)
 - A runtime test framework that runs test suites inside the kernel (`utest`)
 - A trace/log system with levels and filters, printed to serial and console
 

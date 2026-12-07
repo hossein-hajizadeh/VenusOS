@@ -9,6 +9,11 @@ pub enum KeyCode {
     CtrlC,
     ArrowUp,
     ArrowDown,
+    ArrowLeft,
+    ArrowRight,
+    Home,
+    End,
+    Delete,
 }
 
 pub fn reset() {
@@ -45,6 +50,11 @@ pub fn decode(scancode: u8) -> Option<KeyCode> {
         match (extended, code) {
             (true, 0x48) => Some(KeyCode::ArrowUp),
             (true, 0x50) => Some(KeyCode::ArrowDown),
+            (true, 0x4B) => Some(KeyCode::ArrowLeft),
+            (true, 0x4D) => Some(KeyCode::ArrowRight),
+            (true, 0x47) => Some(KeyCode::Home),
+            (true, 0x4F) => Some(KeyCode::End),
+            (true, 0x53) => Some(KeyCode::Delete),
             _ => match code {
                 0x2A | 0x36 => {
                     SHIFT = true;
