@@ -75,6 +75,21 @@ pub fn unmap_in_space(root: PhysFrame, virt_addr: u64) -> Option<PhysFrame> {
     Some(frame)
 }
 
+/// Change the flags of the mapped page at `virt_addr` under `root`. Returns false if the page
+/// is not mapped.
+pub fn update_flags_in_space(root: PhysFrame, virt_addr: u64, flags: PageTableFlags) -> bool {
+    let table = unsafe { root_table_from_frame(root) };
+    let mut mapper = unsafe { OffsetPageTable::new(table, VirtAddr::new(0)) };
+    let page = Page::<Size4KiB>::containing_address(VirtAddr::new(virt_addr));
+    match unsafe { mapper.update_flags(page, flags | PageTableFlags::PRESENT) } {
+        Ok(flush) => {
+            flush.flush();
+            true
+        }
+        Err(_) => false,
+    }
+}
+
 pub fn map_frame_in_space(
     root: PhysFrame,
     virt_addr: u64,

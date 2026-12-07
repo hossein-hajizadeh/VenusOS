@@ -21,8 +21,9 @@ The name is a tribute to my wife, Venus.
 - DMA buffers and MMIO register helpers
 - Preemptive round-robin scheduler with kernel threads
 - User mode (ring 3) processes, `int 0x80` system calls
-- C programs: static musl binaries run unchanged, through the `syscall` instruction and a small
-  set of Linux system calls (terminal, files, memory); see [C programs](#c-programs)
+- C and C++ programs: static Linux binaries (musl or glibc) run unchanged, through the `syscall`
+  instruction and a small set of Linux system calls (terminal, files, memory, time); see
+  [C and C++ programs](#c-and-c-programs)
 - A fault in a user program (bad memory access, invalid instruction) ends only that program
 - ELF64 loader and user programs started from the shell with `app list` / `app run <name>`:
   `welcome` is embedded in the kernel, `hello` is loaded by GRUB as a Multiboot2 module and
@@ -67,7 +68,7 @@ kernel/
     libs/             trace, syscall wrappers, small utilities
 welcome_app/          user-space programs: `welcome` (embedded in the kernel), `src/bin/hello.rs`
                       (a GRUB module) and `src/bin/fib.rs` (a file in /apps on the CD)
-c_apps/               C programs, built with musl libc (on the apps CD)
+c_apps/               C programs (musl libc) and C++ programs (g++, glibc), on the apps CD
 ```
 
 ## Building
@@ -153,13 +154,19 @@ A program calls the kernel with `int 0x80`: the number in `rax`, arguments in `r
 File paths are the same as in the shell, so a program can read from `/cdrom/...`; CDs are
 read-only (error -30).
 
-## C programs
+## C and C++ programs
 
-A C program is built on Linux with musl libc and runs on VenusOS unchanged:
+A C or C++ program is built on Linux and runs on VenusOS unchanged:
 
 ```sh
-musl-gcc -static-pie -O2 -o hello hello.c    # what the Makefile does for c_apps/*.c
+musl-gcc -static-pie -O2 -o hello hello.c        # C with musl: what the Makefile does for c_apps/*.c
+g++ -static-pie -O2 -o hello hello.cpp           # C++ with the system's g++ and glibc (c_apps/*.cpp)
 ```
+
+It has to be static (VenusOS has no dynamic linker) and position-independent (`-static-pie`): the
+kernel places it at 0x8000400000, because the lower addresses belong to the kernel. C++ uses
+glibc because the C++ library that comes with `g++` is built for it; glibc asks the kernel for a
+few more things at start-up (time, random bytes, limits, `futex`, `mprotect`), which it answers.
 
 The program does not know it is not on Linux. musl's `printf`, `fopen` or `malloc` end in the
 `syscall` instruction with Linux call numbers, and the kernel answers the ones a small program
@@ -183,8 +190,14 @@ What a C program gets:
   `unlink`, `rename`, with the same paths as the shell. A file is read whole when it is opened
   and saved whole on every write, because VenusFS works on whole files.
 - **Memory**: `brk` for the heap and anonymous `mmap`/`munmap`, which is what `malloc` uses.
-- **Start and end**: the Linux start-up stack (`argc`, `argv`, the auxiliary vector),
-  `arch_prctl` for the thread pointer, `exit`/`exit_group`.
+- **Memory protection**: `mprotect` (glibc makes part of its data read-only after start-up).
+- **Start and end**: the Linux start-up stack (`argc`, `argv`, the auxiliary vector), every
+  register zero at entry, `arch_prctl` for the thread pointer, `exit`/`exit_group`.
+- **The rest glibc asks for**: `clock_gettime` (time since boot: there is no real-time clock
+  driver yet), `getrandom`, `prlimit64`, `futex` (one thread, so nothing ever waits),
+  `rt_sigaction`/`rt_sigprocmask` (accepted, but no signal ever comes), `kill`/`tgkill` to itself
+  (ends the program with 128 + the signal, so `abort()` gives 134), `gettid`, `getuid` and friends
+  (always 0).
 
 Any other call returns `-ENOSYS` (libc reports "Function not implemented") and is written to the
 log, so it is easy to see what a program is missing. There is no `fork`/`exec`, no threads, no
@@ -196,7 +209,8 @@ built without them.
 
 The C programs on the apps CD: `c_hello` (printf and argv), `c_files` (keyboard input and files),
 `c_memory` (malloc, realloc and a 4 MiB block), `c_float` (double and long double) and
-`c_names` (asks for a name and appends it to `/names.txt`).
+`c_names` (asks for a name and appends it to `/names.txt`); and in C++, `cpp_hello`
+(`std::cout`, `std::string`, `std::vector`, a class and `std::getline`).
 
 ## Running on real hardware
 

@@ -51,6 +51,8 @@ pub const AT_EMPTY_PATH: u64 = 0x1000;
 const TERMINAL_FDS: u64 = 3;
 /// How many files one process may have open at once.
 const MAX_FILES: usize = 16;
+/// The number of file descriptors, the terminal included (`RLIMIT_NOFILE`).
+pub const MAX_FDS: u64 = TERMINAL_FDS + MAX_FILES as u64;
 
 /// The longest line one `read` from the keyboard takes.
 const LINE_MAX: usize = 256;

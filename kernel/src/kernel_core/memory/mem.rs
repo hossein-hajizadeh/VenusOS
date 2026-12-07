@@ -14,6 +14,7 @@ use x86_64::structures::paging::PageSize;
 pub use frames::{allocate_frame, free_frame, remaining_frames, zero_frame};
 pub use paging::{
     map_frame_in_space, map_page, translate, translate_in_space, unmap_in_space, unmap_page,
+    update_flags_in_space,
 };
 #[derive(Debug)]
 pub enum VmError {

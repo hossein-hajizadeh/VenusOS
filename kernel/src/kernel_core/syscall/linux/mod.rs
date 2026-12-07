@@ -9,11 +9,13 @@
 //! Results follow the Linux rule: a value of 0 or more is success, `-errno` is an error.
 //!
 //! - `files.rs`: file descriptors, the terminal and files (open, read, write, ...)
-//! - `memory.rs`: memory for malloc (brk, mmap, munmap)
+//! - `memory.rs`: memory for malloc (brk, mmap, munmap) and page protection (mprotect)
+//! - `system.rs`: time, random bytes, limits, thread locks (futex) and signals
 //! - `user.rs`: checking and reading the program's memory
 
 mod files;
 mod memory;
+mod system;
 mod user;
 
 use alloc::vec;
@@ -36,8 +38,11 @@ const SYS_CLOSE: u64 = 3;
 const SYS_STAT: u64 = 4;
 const SYS_FSTAT: u64 = 5;
 const SYS_LSTAT: u64 = 6;
+const SYS_RT_SIGACTION: u64 = 13;
+const SYS_RT_SIGPROCMASK: u64 = 14;
 const SYS_LSEEK: u64 = 8;
 const SYS_MMAP: u64 = 9;
+const SYS_MPROTECT: u64 = 10;
 const SYS_MUNMAP: u64 = 11;
 const SYS_BRK: u64 = 12;
 const SYS_IOCTL: u64 = 16;
@@ -47,20 +52,39 @@ const SYS_MREMAP: u64 = 25;
 const SYS_MADVISE: u64 = 28;
 const SYS_GETPID: u64 = 39;
 const SYS_EXIT: u64 = 60;
+const SYS_KILL: u64 = 62;
 const SYS_FCNTL: u64 = 72;
 const SYS_RENAME: u64 = 82;
 const SYS_UNLINK: u64 = 87;
+const SYS_READLINK: u64 = 89;
+const SYS_GETUID: u64 = 102;
+const SYS_GETGID: u64 = 104;
+const SYS_GETEUID: u64 = 107;
+const SYS_GETEGID: u64 = 108;
 const SYS_ARCH_PRCTL: u64 = 158;
+const SYS_GETTID: u64 = 186;
+const SYS_TKILL: u64 = 200;
+const SYS_FUTEX: u64 = 202;
 const SYS_SET_TID_ADDRESS: u64 = 218;
+const SYS_CLOCK_GETTIME: u64 = 228;
 const SYS_EXIT_GROUP: u64 = 231;
+const SYS_TGKILL: u64 = 234;
 const SYS_OPENAT: u64 = 257;
 const SYS_NEWFSTATAT: u64 = 262;
 const SYS_UNLINKAT: u64 = 263;
+const SYS_READLINKAT: u64 = 267;
+const SYS_SET_ROBUST_LIST: u64 = 273;
+const SYS_PRLIMIT64: u64 = 302;
+const SYS_GETRANDOM: u64 = 318;
+const SYS_RSEQ: u64 = 334;
 
 // Error numbers (from the Linux <errno.h>).
+const EPERM: i64 = 1;
 const ENOENT: i64 = 2;
+const ESRCH: i64 = 3;
 const EIO: i64 = 5;
 const EBADF: i64 = 9;
+const EAGAIN: i64 = 11;
 const ENOMEM: i64 = 12;
 const EFAULT: i64 = 14;
 const EEXIST: i64 = 17;
@@ -100,15 +124,32 @@ pub fn handle(number: u64, args: &[u64; 6]) -> i64 {
         SYS_BRK => memory::brk(a0),
         SYS_MMAP => memory::mmap(a1, a2, a3),
         SYS_MUNMAP => memory::munmap(a0, a1),
+        SYS_MPROTECT => memory::mprotect(a0, a1, a2),
         // Moving a block is not supported; malloc then copies it, as it must anyway when
         // Linux cannot grow it in place.
         SYS_MREMAP => Err(ENOMEM),
         // Only advice ("these pages are not needed now"); ignoring it is allowed.
         SYS_MADVISE => Ok(0),
         SYS_IOCTL => ioctl(a0, a1, a2),
-        SYS_GETPID | SYS_SET_TID_ADDRESS => Ok(current_pid()),
+        SYS_GETPID | SYS_GETTID | SYS_SET_TID_ADDRESS => Ok(current_pid()),
+        // VenusOS has no users: every program is user and group 0.
+        SYS_GETUID | SYS_GETGID | SYS_GETEUID | SYS_GETEGID => Ok(0),
         SYS_ARCH_PRCTL => arch_prctl(a0, a1),
         SYS_EXIT | SYS_EXIT_GROUP => exit(a0),
+        SYS_CLOCK_GETTIME => system::clock_gettime(a0, a1),
+        SYS_GETRANDOM => system::getrandom(a0, a1),
+        SYS_PRLIMIT64 => system::prlimit64(a1, a2, a3),
+        SYS_FUTEX => system::futex(a0, a1, a2),
+        SYS_RT_SIGACTION => system::rt_sigaction(a2),
+        SYS_RT_SIGPROCMASK => system::rt_sigprocmask(a2),
+        SYS_KILL | SYS_TKILL => system::kill(a0, a1),
+        SYS_TGKILL => system::kill(a1, a2),
+        SYS_READLINK => system::readlink(a0),
+        SYS_READLINKAT => system::readlink(a1),
+        // A list of locks to release if a thread dies: one thread, nothing to keep.
+        SYS_SET_ROBUST_LIST => Ok(0),
+        // Restartable sequences, a speed-up for threads; glibc works on without it.
+        SYS_RSEQ => Err(ENOSYS),
         _ => {
             trace_warn!(
                 "[LINUX] system call {} is not supported yet; returning -ENOSYS",
@@ -175,12 +216,22 @@ fn openat(dirfd: u64, path: u64, flags: u64) -> SysResult<i64> {
     files::open(path, flags)
 }
 
-/// `ioctl(fd, request, arg)`: only `TIOCGWINSZ`, the terminal size. musl asks for it to learn
-/// whether a file is a terminal; if so, it sends output line by line.
+/// `ioctl(fd, request, arg)`: only the two questions a C library asks to learn whether a file
+/// is a terminal (if so, it sends output line by line): the terminal size (`TIOCGWINSZ`,
+/// musl) and the terminal settings (`TCGETS`, glibc's `isatty`).
 fn ioctl(fd: u64, request: u64, arg: u64) -> SysResult<i64> {
+    const TCGETS: u64 = 0x5401;
     const TIOCGWINSZ: u64 = 0x5413;
-    if fd > 2 || request != TIOCGWINSZ {
+    if fd > 2 {
         return Err(ENOTTY); // a file is not a terminal
+    }
+    if request == TCGETS {
+        // struct termios, 60 bytes. Zeros say little, but the call succeeding is what counts.
+        user::bytes_mut(arg, 60)?.fill(0);
+        return Ok(0);
+    }
+    if request != TIOCGWINSZ {
+        return Err(ENOTTY);
     }
     // struct winsize { unsigned short ws_row, ws_col, ws_xpixel, ws_ypixel; }
     let (cols, rows) = console::size();

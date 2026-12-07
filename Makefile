@@ -23,6 +23,13 @@ C_APPS       = c_hello c_files c_memory c_float c_names
 MUSL_CC     ?= musl-gcc
 C_APP_FLAGS  = -static-pie -O2 -Wall -s
 C_APP_ELFS   = $(patsubst %,$(BUILD_DIR)/c_apps/%,$(C_APPS))
+# C++ programs (c_apps/<name>.cpp), built with the system's own g++ and glibc: the C++ library
+# that comes with g++ is built for glibc, not musl. glibc's start-up needs a few more Linux
+# system calls than musl's, but the kernel answers those too.
+CPP_APPS     = cpp_hello
+CXX         ?= g++
+CPP_APP_FLAGS = -static-pie -O2 -Wall -s
+CPP_APP_ELFS = $(patsubst %,$(BUILD_DIR)/c_apps/%,$(CPP_APPS))
 
 BOOT_SRCS    = kernel/src/boot/multiboot2_header.S \
                kernel/src/boot/long_mode.S
@@ -88,10 +95,10 @@ run: iso $(DISK_IMG)
 	qemu-system-x86_64 -cdrom VenusOS.iso -drive format=raw,file=$(DISK_IMG),if=ide -serial stdio -m 512M
 
 # A second CD with only programs in /apps; inside VenusOS it shows up as /cdrom1.
-apps-iso: build $(C_APP_ELFS)
+apps-iso: build $(C_APP_ELFS) $(CPP_APP_ELFS)
 	rm -rf apps_root && mkdir -p apps_root/apps
 	for app in $(APPS_CD_APPS); do cp welcome_app/target/$(TARGET_TRIPLE)/release/$$app apps_root/apps/$$app.elf; done
-	for app in $(C_APPS); do cp $(BUILD_DIR)/c_apps/$$app apps_root/apps/$$app.elf; done
+	for app in $(C_APPS) $(CPP_APPS); do cp $(BUILD_DIR)/c_apps/$$app apps_root/apps/$$app.elf; done
 	xorriso -as mkisofs -R -V VENUS_APPS -o apps.iso apps_root
 
 # Boot with the apps CD in a second drive (IDE 0:1)
@@ -135,7 +142,11 @@ $(BUILD_DIR)/c_apps/%: c_apps/%.c
 	mkdir -p $(dir $@)
 	$(MUSL_CC) $(C_APP_FLAGS) -o $@ $<
 
-c-apps: $(C_APP_ELFS)
+$(BUILD_DIR)/c_apps/%: c_apps/%.cpp
+	mkdir -p $(dir $@)
+	$(CXX) $(CPP_APP_FLAGS) -o $@ $<
+
+c-apps: $(C_APP_ELFS) $(CPP_APP_ELFS)
 
 $(WELCOME_APP_ELF): $(wildcard welcome_app/src/*.rs welcome_app/src/*/*.rs)
 	cd welcome_app && cargo build --release

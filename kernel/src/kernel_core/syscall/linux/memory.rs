@@ -1,4 +1,5 @@
-//! Memory for C programs: `brk`, `mmap` and `munmap`. `malloc` asks for memory with these.
+//! Memory for C programs: `brk`, `mmap` and `munmap`, which `malloc` asks for memory with, and
+//! `mprotect`, with which glibc makes part of its data read-only once it has set it up.
 //!
 //! A program's address space, from the bottom of user space:
 //!
@@ -21,7 +22,7 @@ use x86_64::structures::paging::PageTableFlags;
 use crate::{
     kernel_core::{
         memory::mem,
-        process::{self, AddressSpace, USER_VIRT_BASE},
+        process::{self, AddressSpace, USER_VIRT_BASE, USER_VIRT_END},
         scheduler,
     },
     libs::utils::IrqMutex,
@@ -38,6 +39,7 @@ const MMAP_BASE: u64 = USER_VIRT_BASE + 0x40_0000_0000;
 const MMAP_END: u64 = USER_VIRT_BASE + 0x7F_0000_0000;
 
 // mmap() arguments (from the Linux <sys/mman.h>).
+const PROT_READ: u64 = 0x1;
 const PROT_WRITE: u64 = 0x2;
 const PROT_EXEC: u64 = 0x4;
 const MAP_FIXED: u64 = 0x10;
@@ -125,14 +127,7 @@ pub fn mmap(length: u64, prot: u64, flags: u64) -> SysResult<i64> {
     })
     .ok_or(ENOMEM)?;
 
-    let mut page_flags = PageTableFlags::empty();
-    if prot & PROT_WRITE != 0 {
-        page_flags |= PageTableFlags::WRITABLE;
-    }
-    if prot & PROT_EXEC == 0 {
-        page_flags |= PageTableFlags::NO_EXECUTE;
-    }
-    map_range(start, start + size, page_flags)?;
+    map_range(start, start + size, page_flags(prot))?;
     Ok(start as i64)
 }
 
@@ -147,6 +142,43 @@ pub fn munmap(addr: u64, length: u64) -> SysResult<i64> {
     }
     unmap_range(addr, end);
     Ok(0)
+}
+
+/// `mprotect(addr, length, prot)`: change what the program may do with its pages: read,
+/// write, execute. Every page in the range must be mapped (else -ENOMEM, as on Linux).
+pub fn mprotect(addr: u64, length: u64, prot: u64) -> SysResult<i64> {
+    if addr % PAGE != 0 {
+        return Err(EINVAL);
+    }
+    let end = addr.checked_add(align_up(length)).ok_or(ENOMEM)?;
+    if addr < USER_VIRT_BASE || end > USER_VIRT_END {
+        return Err(ENOMEM);
+    }
+    let mut flags = page_flags(prot);
+    if prot & (PROT_READ | PROT_WRITE | PROT_EXEC) != 0 {
+        flags |= PageTableFlags::USER_ACCESSIBLE;
+    } // PROT_NONE: kernel-only, so any access from the program faults
+    let space = current_space()?;
+    let mut page = addr;
+    while page < end {
+        if !mem::update_flags_in_space(space.cr3_frame(), page, flags) {
+            return Err(ENOMEM);
+        }
+        page += PAGE;
+    }
+    Ok(0)
+}
+
+/// Page table flags for `prot` (without USER_ACCESSIBLE).
+fn page_flags(prot: u64) -> PageTableFlags {
+    let mut flags = PageTableFlags::empty();
+    if prot & PROT_WRITE != 0 {
+        flags |= PageTableFlags::WRITABLE;
+    }
+    if prot & PROT_EXEC == 0 {
+        flags |= PageTableFlags::NO_EXECUTE;
+    }
+    flags
 }
 
 fn current_space() -> SysResult<AddressSpace> {

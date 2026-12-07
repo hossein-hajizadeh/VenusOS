@@ -6,7 +6,8 @@ use x86_64::{
 
 use crate::kernel_core::memory::mem::{self, VmError};
 
-pub const DEFAULT_USER_STACK_SIZE: u64 = 0x4000;
+/// 64 KiB: C and C++ programs keep arrays on the stack, and glibc's start-up uses a fair part.
+pub const DEFAULT_USER_STACK_SIZE: u64 = 0x10000;
 pub const USER_VIRT_BASE: u64 = 0x0000_0080_0000_0000;
 const USER_VIRT_SPAN: u64 = 0x0000_0080_0000_0000;
 /// The first address above user space.
