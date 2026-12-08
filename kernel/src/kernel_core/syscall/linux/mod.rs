@@ -113,6 +113,7 @@ const EAGAIN: i64 = 11;
 const ENOMEM: i64 = 12;
 const EFAULT: i64 = 14;
 const EEXIST: i64 = 17;
+const EXDEV: i64 = 18;
 const ENODEV: i64 = 19;
 const ENOTDIR: i64 = 20;
 const EISDIR: i64 = 21;

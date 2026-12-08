@@ -12,8 +12,10 @@
 //!
 //! An open folder is a list of names, which `getdents64` hands out (`readdir` in C).
 //!
-//! Paths work as in the shell: `/cdrom/...` is a CD (read-only), everything else the disk. A
-//! path without a leading `/` starts at the process's current folder, `/` at first.
+//! Paths are the one tree of `fs` (the disk at `/`, the CDs at `/media/cdromN`, `/dev`,
+//! `/proc`, `/tmp`). A path without a leading `/` starts at the process's current folder, which
+//! at first is the folder the shell was in when it started the program. Opening `/dev/tty` gives
+//! the terminal, the same as fd 0, 1 and 2.
 
 use alloc::{format, string::String, vec, vec::Vec};
 
@@ -22,8 +24,8 @@ use crate::{fs, kernel_core::process, libs::utils::IrqMutex, trace_info};
 use super::{
     terminal,
     user::{self, SysResult},
-    EBADF, EEXIST, EINVAL, EIO, EISDIR, EMFILE, ENAMETOOLONG, ENOENT, ENOSPC, ENOTDIR, ENOTEMPTY,
-    ERANGE, EROFS, ESPIPE,
+    EBADF, EEXIST, EINVAL, EIO, EISDIR, EMFILE, ENAMETOOLONG, ENODEV, ENOENT, ENOSPC, ENOTDIR,
+    ENOTEMPTY, ERANGE, EROFS, ESPIPE, EXDEV,
 };
 
 // open() flags (from the Linux <fcntl.h>).
@@ -73,7 +75,9 @@ struct OpenFile {
     pos: usize,
     /// The `open` flags (access mode and O_APPEND), for `fcntl(F_GETFL)`.
     flags: u64,
-    on_cd: bool,
+    /// What it is (file, folder or device) and if it may be changed, for `fstat`.
+    kind: fs::Kind,
+    read_only: bool,
     /// A folder: its names, each with true for a sub-folder.
     names: Option<Vec<(String, bool)>>,
 }
@@ -111,22 +115,26 @@ pub fn release_process(pid: u16) {
 /// or wait for the keyboard inside `f`: the lock keeps interrupts off.
 fn with_table<R>(f: impl FnOnce(&mut ProcessFiles) -> R) -> R {
     let pid = process::get_current_pid().unwrap_or(0);
+    if !TABLES.lock().iter().any(|table| table.pid == pid) {
+        // The first call of this process: it starts in the folder it was started from.
+        let cwd = process::details(pid)
+            .map(|(_, cwd)| cwd)
+            .unwrap_or_else(|| String::from("/"));
+        let mut fds = [None; MAX_FDS as usize];
+        fds[..3].fill(Some(Target::Terminal));
+        TABLES.lock().push(ProcessFiles {
+            pid,
+            fds,
+            files: [const { None }; MAX_FILES],
+            users: [0; MAX_FILES],
+            cwd,
+        });
+    }
     let mut tables = TABLES.lock();
-    let index = match tables.iter().position(|table| table.pid == pid) {
-        Some(index) => index,
-        None => {
-            let mut fds = [None; MAX_FDS as usize];
-            fds[..3].fill(Some(Target::Terminal));
-            tables.push(ProcessFiles {
-                pid,
-                fds,
-                files: [const { None }; MAX_FILES],
-                users: [0; MAX_FILES],
-                cwd: String::from("/"),
-            });
-            tables.len() - 1
-        }
-    };
+    let index = tables
+        .iter()
+        .position(|table| table.pid == pid)
+        .expect("table just made");
     f(&mut tables[index])
 }
 
@@ -163,11 +171,19 @@ fn with_file<R>(
 /// `open(path, flags)` and `openat(dirfd, path, flags)`.
 pub fn open_at(dirfd: u64, path: u64, flags: u64) -> SysResult<i64> {
     let path = path_at(dirfd, user::path(path)?)?;
-    let on_cd = fs::cdrom_path(&path).is_some();
     let writable = flags & O_ACCMODE != O_RDONLY;
+    if path == "/dev/tty" {
+        return with_table(|table| {
+            let fd = table.fds.iter().position(Option::is_none).ok_or(EMFILE)?;
+            table.fds[fd] = Some(Target::Terminal);
+            Ok(fd as i64)
+        });
+    }
 
     let mut names = None;
     let mut found = None;
+    let mut kind = fs::Kind::Dir;
+    let mut read_only = true;
     if fs::is_dir(&path) {
         if writable || flags & O_CREAT != 0 {
             return Err(EISDIR);
@@ -181,10 +197,10 @@ pub fn open_at(dirfd: u64, path: u64, flags: u64) -> SysResult<i64> {
                 ENOENT
             });
         }
-        if on_cd && (writable || flags & (O_CREAT | O_TRUNC) != 0) {
-            return Err(EROFS);
-        }
         let file = match fs::open(&path) {
+            Ok(file) if !file.writable() && (writable || flags & O_TRUNC != 0) => {
+                return Err(EROFS)
+            }
             Ok(_) if flags & O_CREAT != 0 && flags & O_EXCL != 0 => return Err(EEXIST),
             Ok(file) => file,
             Err(err) if is_not_found(&err) && flags & O_CREAT != 0 => {
@@ -196,6 +212,8 @@ pub fn open_at(dirfd: u64, path: u64, flags: u64) -> SysResult<i64> {
         if writable && flags & O_TRUNC != 0 {
             file.set_length(0).map_err(errno)?;
         }
+        kind = file.kind();
+        read_only = !file.writable();
         found = Some(file);
     }
 
@@ -204,7 +222,8 @@ pub fn open_at(dirfd: u64, path: u64, flags: u64) -> SysResult<i64> {
         file: found,
         pos: 0,
         flags: flags & (O_ACCMODE | O_APPEND),
-        on_cd,
+        kind,
+        read_only,
         names,
     };
     with_table(|table| {
@@ -389,17 +408,23 @@ const S_IFREG: u32 = 0o100000;
 
 pub fn fstat(fd: u64, stat: u64) -> SysResult<i64> {
     let (mode, size) = with_file(fd, Ok((S_IFCHR | 0o620, 0)), |file| {
-        if file.names.is_some() {
-            return Ok((S_IFDIR | 0o755, 0));
-        }
-        let mode = if file.on_cd { 0o444 } else { 0o644 };
         let size = match &file.file {
             Some(contents) => contents.size().map_err(errno)?,
             None => 0,
         };
-        Ok((S_IFREG | mode, size))
+        Ok((stat_mode(file.kind, file.read_only), size))
     })?;
     write_stat(stat, mode, size)
+}
+
+/// The Linux `st_mode`: the kind of file and who may read and write it.
+fn stat_mode(kind: fs::Kind, read_only: bool) -> u32 {
+    match kind {
+        fs::Kind::Dir => S_IFDIR | 0o755,
+        fs::Kind::Device => S_IFCHR | 0o666,
+        fs::Kind::File if read_only => S_IFREG | 0o444,
+        fs::Kind::File => S_IFREG | 0o644,
+    }
 }
 
 /// `stat`, `lstat` and `newfstatat` (there are no links, so they are the same).
@@ -409,16 +434,8 @@ pub fn stat_at(dirfd: u64, path: u64, stat: u64, flags: u64) -> SysResult<i64> {
         return fstat(dirfd, stat);
     }
     let path = path_at(dirfd, raw)?;
-    if fs::is_dir(&path) {
-        return write_stat(stat, S_IFDIR | 0o755, 0);
-    }
-    let size = fs::file_size(&path).map_err(errno)?;
-    let mode = if fs::cdrom_path(&path).is_some() {
-        0o444
-    } else {
-        0o644
-    };
-    write_stat(stat, S_IFREG | mode, size)
+    let info = fs::stat(&path).map_err(errno)?;
+    write_stat(stat, stat_mode(info.kind, !info.writable), info.size)
 }
 
 /// Fill a Linux x86_64 `struct stat` (144 bytes). Only the fields that mean something here
@@ -436,13 +453,12 @@ fn write_stat(addr: u64, mode: u32, size: u64) -> SysResult<i64> {
 }
 
 /// `access(path, mode)` and `faccessat(dirfd, path, mode)`: does the file exist, and may it
-/// be written? There are no users or permissions, so only the CD is ever refused (read-only).
+/// be written? There are no users or permissions, so only read-only places (a CD, `/proc`) are
+/// ever refused.
 pub fn access_at(dirfd: u64, path: u64, mode: u64) -> SysResult<i64> {
     let path = path_at(dirfd, user::path(path)?)?;
-    if !fs::is_dir(&path) {
-        fs::file_size(&path).map_err(errno)?;
-    }
-    if mode & W_OK != 0 && fs::cdrom_path(&path).is_some() {
+    let info = fs::stat(&path).map_err(errno)?;
+    if mode & W_OK != 0 && !info.writable {
         return Err(EROFS);
     }
     Ok(0)
@@ -510,18 +526,11 @@ pub fn getdents64(fd: u64, buffer: u64, size: u64) -> SysResult<i64> {
     Ok(out.len() as i64)
 }
 
-/// The names in a folder, `.` and `..` first as on Linux. `/` also shows the CD drives, as the
-/// shell's `fs ls` does.
+/// The names in a folder, `.` and `..` first as on Linux.
 fn folder_names(path: &str) -> SysResult<Vec<(String, bool)>> {
     let mut names = vec![(String::from("."), true), (String::from(".."), true)];
-    if path == "/" {
-        names.extend(fs::cdrom_drives().into_iter().map(|(name, _)| (name, true)));
-    }
-    match fs::list_dir(path) {
-        Ok(entries) => names.extend(entries.into_iter().map(|e| (e.name, e.is_dir))),
-        Err(_) if path == "/" => {} // no disk, only the CDs
-        Err(err) => return Err(errno(err)),
-    }
+    let entries = fs::list_dir(path).map_err(errno)?;
+    names.extend(entries.into_iter().map(|e| (e.name, e.is_dir)));
     Ok(names)
 }
 
@@ -616,53 +625,27 @@ pub fn path_at(dirfd: u64, path: String) -> SysResult<String> {
             None => Err(ENOTDIR),
         })?
     };
-    Ok(normalize(&format!("{}/{}", base, path)))
-}
-
-/// Remove `.`, `..` and doubled slashes: `/apps/../notes/./a.txt` -> `/notes/a.txt`.
-fn normalize(path: &str) -> String {
-    let mut parts: Vec<&str> = Vec::new();
-    for part in path.split('/') {
-        match part {
-            "" | "." => {}
-            ".." => {
-                parts.pop();
-            }
-            name => parts.push(name),
-        }
-    }
-    let mut out = String::new();
-    for part in &parts {
-        out.push('/');
-        out.push_str(part);
-    }
-    if out.is_empty() {
-        out.push('/');
-    }
-    out
+    Ok(fs::normalize(&format!("{}/{}", base, path)))
 }
 
 fn is_not_found(err: &fs::Error) -> bool {
-    use fs::{iso9660::IsoError, venusfs::FsError};
-    matches!(
-        err,
-        fs::Error::Disk(FsError::NotFound | FsError::InvalidPath)
-            | fs::Error::Cdrom(IsoError::NotFound)
-    )
+    *err == fs::Error::NotFound
 }
 
 /// A file system error as a Linux error number.
 fn errno(err: fs::Error) -> i64 {
-    use fs::venusfs::FsError;
-    if is_not_found(&err) {
-        return ENOENT;
-    }
+    use fs::Error;
     match err {
-        fs::Error::ReadOnly => EROFS,
-        fs::Error::NotEmpty => ENOTEMPTY,
-        fs::Error::Disk(FsError::NameTooLong) => ENAMETOOLONG,
-        fs::Error::Disk(FsError::DirectoryFull | FsError::DiskFull) => ENOSPC,
-        fs::Error::Disk(FsError::AlreadyExists) => EEXIST,
-        _ => EIO,
+        Error::NotFound => ENOENT,
+        Error::NotADirectory => ENOTDIR,
+        Error::IsADirectory => EISDIR,
+        Error::AlreadyExists => EEXIST,
+        Error::NotEmpty => ENOTEMPTY,
+        Error::ReadOnly => EROFS,
+        Error::NoSpace | Error::TooManyFiles => ENOSPC,
+        Error::NameTooLong => ENAMETOOLONG,
+        Error::NoDevice => ENODEV,
+        Error::CrossDevice => EXDEV,
+        Error::NotFormatted | Error::Io => EIO,
     }
 }

@@ -237,6 +237,15 @@ impl Console {
             b'\n' => self.newline(),
             b'\r' => self.col = 0,
             b'\x08' | 0x7F => self.backspace(),
+            // A tab moves to the next column that is a multiple of 8.
+            b'\t' => loop {
+                self.record_char(b' ');
+                self.write_cell(self.row, self.col, b' ');
+                self.advance();
+                if self.col % 8 == 0 {
+                    break;
+                }
+            },
             byte if byte.is_ascii() => {
                 self.record_char(byte);
                 self.write_cell(self.row, self.col, byte);

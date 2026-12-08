@@ -4,6 +4,7 @@ use crate::{
         console::ConsoleClient,
         shell::{
             completion::complete_phrases,
+            cwd,
             registry::{CommandHandler, CommandResult},
         },
     },
@@ -11,7 +12,9 @@ use crate::{
 };
 use alloc::{format, string::String};
 
-/// File commands. Paths under `/cdrom` are on the CD (read-only), all others on the disk.
+/// File commands. Every path is in the one tree (the disk at `/`, the CDs at `/media/cdromN`,
+/// `/dev`, `/proc`, `/tmp`); a path that does not start with `/` starts at the current folder.
+/// The commands that take paths take any number of them (`fs delete *.txt`).
 pub struct FsCommand;
 
 impl CommandHandler for FsCommand {
@@ -25,57 +28,89 @@ impl CommandHandler for FsCommand {
 
     fn execute(&self, args: &[&str], console: &ConsoleClient) -> CommandResult {
         match args {
-            ["ls"] => ls("/", console),
-            ["ls", path] => ls(path, console),
-            ["cat", path] => cat(path, console),
+            ["ls"] => ls(".", false, console),
+            ["ls", paths @ ..] => {
+                for path in paths {
+                    ls(path, paths.len() > 1, console);
+                }
+            }
+            ["cat", paths @ ..] if !paths.is_empty() => {
+                for path in paths {
+                    cat(path, console);
+                }
+            }
             ["write" | "w", path, words @ ..] if !words.is_empty() => {
                 let text: String = words.join(" ");
                 report(
                     console,
-                    fs::write_file(path, text.as_bytes()),
+                    path,
+                    fs::write_file(&cwd::absolute(path), text.as_bytes()),
                     "File written",
                 );
             }
-            ["delete" | "rm", path] => report(console, fs::delete_file(path), "File deleted"),
-            ["mkdir", path] => report(console, fs::make_dir(path), "Folder made"),
-            ["rmdir", path] => report(console, fs::remove_dir(path), "Folder removed"),
-            ["copy" | "cp", from, to] => copy(from, to, console),
-            ["move" | "mv" | "cut", from, to] => {
-                let to = target_path(from, to);
-                report(console, fs::rename(from, &to), &format!("Moved to {}", to));
+            ["delete" | "rm", paths @ ..] if !paths.is_empty() => {
+                for path in paths {
+                    let done = format!("Deleted {}", path);
+                    report(console, path, fs::delete_file(&cwd::absolute(path)), &done);
+                }
+            }
+            ["mkdir", paths @ ..] if !paths.is_empty() => {
+                for path in paths {
+                    let done = format!("Made folder {}", path);
+                    report(console, path, fs::make_dir(&cwd::absolute(path)), &done);
+                }
+            }
+            ["rmdir", paths @ ..] if !paths.is_empty() => {
+                for path in paths {
+                    let done = format!("Removed folder {}", path);
+                    report(console, path, fs::remove_dir(&cwd::absolute(path)), &done);
+                }
+            }
+            ["copy" | "cp", from @ .., to] if !from.is_empty() => {
+                if many_into_file(from, to, console) {
+                    return Ok(());
+                }
+                for path in from {
+                    copy(path, to, console);
+                }
+            }
+            ["move" | "mv" | "cut", from @ .., to] if !from.is_empty() => {
+                if many_into_file(from, to, console) {
+                    return Ok(());
+                }
+                for path in from {
+                    let target = target_path(path, to);
+                    let done = format!("Moved {} to {}", path, target);
+                    let result = fs::rename(&cwd::absolute(path), &target);
+                    report(console, path, result, &done);
+                }
             }
             ["rename", from, new_name] => {
-                let to = rename_target(from, new_name);
-                report(
-                    console,
-                    fs::rename(from, &to),
-                    &format!("Renamed to {}", to),
-                );
+                let to = rename_target(&cwd::absolute(from), new_name);
+                let result = fs::rename(&cwd::absolute(from), &to);
+                report(console, from, result, &format!("Renamed to {}", to));
             }
             ["format"] => report(
                 console,
-                fs::venusfs::format().map_err(fs::Error::Disk),
+                "",
+                fs::venusfs::format().map_err(fs::Error::from),
                 "Disk formatted",
             ),
             _ => {
-                console.write_line(
-                    "File commands (/cdrom0, /cdrom1 ... are CD drives, /cdrom = /cdrom0):",
-                );
-                console.write_line("  fs ls [path]           - list a folder (default: disk root)");
-                console.write_line("  fs cat <path>          - print a text file");
-                console.write_line("  fs write <path> <text> - write a file on the disk");
-                console.write_line("  fs delete <path>       - delete a file on the disk");
-                console.write_line("  fs mkdir <path>        - make an empty folder on the disk");
-                console.write_line("  fs rmdir <path>        - remove an empty folder");
-                console.write_line(
-                    "  fs copy <from> <to>    - copy a file to the disk (also from a CD)",
-                );
-                console
-                    .write_line("  fs move <from> <to>    - move a file on the disk (also: cut)");
-                console.write_line("  fs rename <path> <new> - rename a file in its folder");
-                console
-                    .write_line("  <to> can be a folder: fs copy /cdrom1/apps/primes.elf /apps/");
-                console.write_line("  fs format              - format the disk");
+                console.write_line("File commands (paths start at the current folder, see cd):");
+                console.write_line("  fs ls [path...]          - list folders (default: here)");
+                console.write_line("  fs cat <path...>         - print text files");
+                console.write_line("  fs write <path> <text>   - write a file");
+                console.write_line("  fs delete <path...>      - delete files (fs delete *.txt)");
+                console.write_line("  fs mkdir <path...>       - make empty folders");
+                console.write_line("  fs rmdir <path...>       - remove empty folders");
+                console.write_line("  fs copy <from...> <to>   - copy files (also from a CD)");
+                console.write_line("  fs move <from...> <to>   - move files (also: cut)");
+                console.write_line("  fs rename <path> <new>   - rename a file in its folder");
+                console.write_line("  <to> can be a folder: fs copy /media/cdrom/apps/*.elf /apps");
+                console.write_line("  fs format                - format the disk");
+                console.write_line("Places: / disk, /media/cdrom0 /media/cdrom1 CDs (/media/cdrom");
+                console.write_line("  = cdrom0), /tmp in memory, /dev devices, /proc system info.");
             }
         }
         Ok(())
@@ -87,33 +122,97 @@ impl CommandHandler for FsCommand {
             "fs delete",
             "fs mkdir",
             "fs rmdir",
-            "fs copy /cdrom/apps/fib.elf /apps/",
+            "fs copy /media/cdrom/apps/fib.elf /apps/",
             "fs move",
             "fs rename",
             "fs write a.txt this is a test",
-            "fs ls /cdrom/apps",
-            "fs cat /cdrom/readme.txt",
+            "fs ls /media/cdrom/apps",
+            "fs cat /media/cdrom/readme.txt",
+            "fs cat /proc/mounts",
         ];
 
         complete_phrases(line, COMMAND_VARIANTS)
     }
 }
 
-fn ls(path: &str, console: &ConsoleClient) {
-    if path == "/" {
-        for (name, (channel, position)) in fs::cdrom_drives() {
-            let dir = format!("{}/", name);
-            console.write_line(&format!(
-                "{:<24} CD drive on IDE {}:{}",
-                dir, channel, position
-            ));
-        }
+/// `cd [path]`: change the current folder (`cd` alone goes to `/`, `cd ..` one up).
+pub struct CdCommand;
+
+impl CommandHandler for CdCommand {
+    fn name(&self) -> &'static str {
+        "cd"
     }
-    match fs::list_dir(path) {
-        Ok(entries) => {
+
+    fn description(&self) -> &'static str {
+        "Change the current folder: cd <path>, cd .., cd (to /)"
+    }
+
+    fn execute(&self, args: &[&str], console: &ConsoleClient) -> CommandResult {
+        let path = args.first().copied().unwrap_or("/");
+        if let Err(err) = cwd::change(path) {
+            print_error(console, path, err);
+        }
+        Ok(())
+    }
+}
+
+/// `pwd`: print the current folder.
+pub struct PwdCommand;
+
+impl CommandHandler for PwdCommand {
+    fn name(&self) -> &'static str {
+        "pwd"
+    }
+
+    fn description(&self) -> &'static str {
+        "Print the current folder"
+    }
+
+    fn execute(&self, _args: &[&str], console: &ConsoleClient) -> CommandResult {
+        console.write_line(&cwd::current());
+        Ok(())
+    }
+}
+
+/// Several files cannot go into one file: the last name must be a folder.
+fn many_into_file(from: &[&str], to: &str, console: &ConsoleClient) -> bool {
+    if from.len() > 1 && !fs::is_dir(&cwd::absolute(to)) {
+        console.write_line(&format!(
+            "{}: not a folder (needed for more than one file)",
+            to
+        ));
+        return true;
+    }
+    false
+}
+
+fn ls(path: &str, with_title: bool, console: &ConsoleClient) {
+    let folder = cwd::absolute(path);
+    match fs::stat(&folder) {
+        Ok(stat) if stat.kind != fs::Kind::Dir => {
+            // A file: show it, as `ls` does on Linux.
+            console.write_line(&format!("{:<24} {} bytes", path, stat.size));
+            return;
+        }
+        Err(err) => return print_error(console, path, err),
+        Ok(_) => {}
+    }
+    match fs::list_dir(&folder) {
+        Ok(mut entries) => {
+            if with_title {
+                console.write_line(&format!("{}:", path));
+            }
+            entries.sort_by(|a, b| a.name.cmp(&b.name));
             for entry in entries {
                 if entry.is_dir {
-                    console.write_line(&format!("{}/", entry.name));
+                    let mounted = fs::mount_kind(&fs::join(&folder, &entry.name));
+                    match mounted {
+                        Some(kind) => {
+                            let name = format!("{}/", entry.name);
+                            console.write_line(&format!("{:<24} ({})", name, kind));
+                        }
+                        None => console.write_line(&format!("{}/", entry.name)),
+                    }
                 } else {
                     console.write_line(&format!("{:<24} {} bytes", entry.name, entry.size));
                 }
@@ -124,9 +223,9 @@ fn ls(path: &str, console: &ConsoleClient) {
 }
 
 fn cat(path: &str, console: &ConsoleClient) {
-    match fs::read_file(path) {
+    match fs::read_file(&cwd::absolute(path)) {
         Ok(data) => match core::str::from_utf8(&data) {
-            Ok(text) => console.write_line(text),
+            Ok(text) => console.write(text),
             Err(_) => console.write_line(&format!("<binary file, {} bytes>", data.len())),
         },
         Err(err) => print_error(console, path, err),
@@ -134,60 +233,55 @@ fn cat(path: &str, console: &ConsoleClient) {
 }
 
 fn copy(from: &str, to: &str, console: &ConsoleClient) {
-    let to = target_path(from, to);
-    match fs::copy_file(from, &to) {
-        Ok(bytes) => console.write_line(&format!("Copied {} bytes to {}", bytes, to)),
+    let target = target_path(from, to);
+    match fs::copy_file(&cwd::absolute(from), &target) {
+        Ok(bytes) => console.write_line(&format!("Copied {} bytes to {}", bytes, target)),
         Err(err) => print_error(console, from, err),
     }
 }
 
-/// `to` ending in `/` or naming a folder means "into that folder, same file name".
+/// The full path to copy or move `from` to: `to` ending in `/` or naming a folder means "into
+/// that folder, same file name".
 pub(super) fn target_path(from: &str, to: &str) -> String {
-    if to.ends_with('/') || fs::is_dir(to) {
-        format!("{}/{}", to.trim_end_matches('/'), fs::file_name(from))
+    let to_path = cwd::absolute(to);
+    if to.ends_with('/') || fs::is_dir(&to_path) {
+        fs::join(&to_path, fs::file_name(from))
     } else {
-        String::from(to)
+        to_path
     }
 }
 
 /// `fs rename /apps/a.elf b.elf` keeps the folder: the new path is `/apps/b.elf`.
 fn rename_target(from: &str, new_name: &str) -> String {
     if new_name.contains('/') {
-        return String::from(new_name);
+        return cwd::absolute(new_name);
     }
-    match from.trim_end_matches('/').rsplit_once('/') {
-        Some((folder, _)) => format!("{}/{}", folder, new_name),
-        None => String::from(new_name),
-    }
+    fs::join(fs::parent(from), new_name)
 }
 
-fn report(console: &ConsoleClient, result: Result<(), fs::Error>, done: &str) {
+fn report(console: &ConsoleClient, path: &str, result: Result<(), fs::Error>, done: &str) {
     match result {
         Ok(()) => console.write_line(done),
-        Err(err) => print_error(console, "", err),
+        Err(err) => print_error(console, path, err),
     }
 }
 
 pub(super) fn print_error(console: &ConsoleClient, path: &str, err: fs::Error) {
-    use fs::{iso9660::IsoError, venusfs::FsError};
-    let msg = match &err {
-        fs::Error::ReadOnly => "the CD is read-only",
-        fs::Error::NotEmpty => "the folder is not empty",
-        fs::Error::Disk(FsError::Block(_)) => "disk I/O error",
-        fs::Error::Disk(FsError::NameTooLong) => "file name too long",
-        fs::Error::Disk(FsError::NotFound) | fs::Error::Cdrom(IsoError::NotFound) => {
-            "file not found"
-        }
-        fs::Error::Disk(FsError::DirectoryFull) => "directory full",
-        fs::Error::Disk(FsError::InvalidFileSystem) => "disk not formatted (fs format)",
-        fs::Error::Disk(FsError::NoBlockDevice) => "no disk",
-        fs::Error::Disk(FsError::AlreadyExists) => "a file with that name already exists",
-        fs::Error::Disk(FsError::DiskFull) => "disk full",
-        fs::Error::Disk(_) => "invalid path",
-        fs::Error::Cdrom(IsoError::NoDrive) => "no CD drive",
-        fs::Error::Cdrom(IsoError::NotADirectory) => "not a folder",
-        fs::Error::Cdrom(IsoError::IsADirectory) => "is a folder",
-        fs::Error::Cdrom(_) => "cannot read the CD",
+    use fs::Error;
+    let msg = match err {
+        Error::NotFound => "no such file or folder",
+        Error::NotADirectory => "not a folder",
+        Error::IsADirectory => "is a folder",
+        Error::AlreadyExists => "already exists",
+        Error::NotEmpty => "the folder is not empty",
+        Error::ReadOnly => "read-only (a CD, /proc, or a mount point)",
+        Error::NoSpace => "no room left",
+        Error::NameTooLong => "name too long",
+        Error::TooManyFiles => "the disk's file table is full",
+        Error::NotFormatted => "disk not formatted (fs format)",
+        Error::NoDevice => "no disk or no CD",
+        Error::CrossDevice => "cannot move between disks (copy, then delete)",
+        Error::Io => "read or write error",
     };
     trace_debug!("[FS] {}: {:?}", path, err);
     if path.is_empty() {

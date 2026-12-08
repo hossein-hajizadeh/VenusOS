@@ -53,6 +53,8 @@ impl CommandRegistry {
         self.handlers.insert(handler_ref.name(), handler_ref);
     }
 
+    /// Run one command line: the first word is a command, or else a program (a name looked up
+    /// in the search path, or a path). Wildcards in the other words are expanded first.
     pub fn execute(&self, command_line: &str, console: &ConsoleClient) -> bool {
         let parts: Vec<&str> = command_line.split_whitespace().collect();
         if parts.is_empty() {
@@ -60,7 +62,9 @@ impl CommandRegistry {
         }
 
         let cmd_name = parts[0];
-        let args = &parts[1..];
+        let words = super::glob::expand_all(&parts[1..]);
+        let args: Vec<&str> = words.iter().map(String::as_str).collect();
+        let args = args.as_slice();
 
         if let Some(handler) = self.handlers.get(cmd_name) {
             match handler.execute(args, console) {
@@ -72,6 +76,9 @@ impl CommandRegistry {
             }
         }
 
+        if super::commands::run_program(cmd_name, args, console) {
+            return true;
+        }
         console.write_line(&format!("Unknown command: {}", cmd_name));
         console.write_line("Type 'system help' for available commands.");
         true

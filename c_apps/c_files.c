@@ -44,12 +44,12 @@ int main(void)
     fclose(f);
 
     /* The CD can be read but not written. */
-    f = fopen("/cdrom/README.TXT", "r");
+    f = fopen("/media/cdrom/README.TXT", "r");
     if (f && fgets(line, sizeof line, f))
-        printf("first line of /cdrom/README.TXT: %s", line);
+        printf("first line of /media/cdrom/README.TXT: %s", line);
     if (f)
         fclose(f);
-    if (!fopen("/cdrom/new.txt", "w"))
+    if (!fopen("/media/cdrom/new.txt", "w"))
         printf("writing to the CD: %s\n", strerror(errno));
     return 0;
 }

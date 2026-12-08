@@ -95,11 +95,7 @@ impl AddressSpace {
             let room = (Size4KiB::SIZE - (at & (Size4KiB::SIZE - 1))) as usize;
             let len = room.min(data.len() - done);
             unsafe {
-                ptr::copy_nonoverlapping(
-                    data.as_ptr().add(done),
-                    phys.as_u64() as *mut u8,
-                    len,
-                );
+                ptr::copy_nonoverlapping(data.as_ptr().add(done), phys.as_u64() as *mut u8, len);
             }
             done += len;
         }

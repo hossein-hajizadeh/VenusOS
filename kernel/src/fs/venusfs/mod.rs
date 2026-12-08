@@ -42,6 +42,8 @@ mod format;
 mod io;
 use format::{flush_superblock, format_mounted_device, load_superblock};
 pub use io::{file_size, read_at, set_length, write_at};
+mod vfs;
+pub use vfs::VenusFs;
 
 static MOUNTED_DEVICES: RwLock<Vec<FsVolumeContext>> = RwLock::new(Vec::new());
 
@@ -94,7 +96,7 @@ where
     Ok(())
 }
 
-/// The name of the empty file that keeps an empty folder (see `fs::make_dir`).
+/// The name of the empty file that keeps an empty folder (see `make_dir` in `vfs.rs`).
 pub const FOLDER_MARKER: &str = ".";
 
 /// List one folder: `""` is the root, `"apps"` the folder apps. Calls `visit(name, is_dir,

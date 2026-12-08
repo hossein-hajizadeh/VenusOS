@@ -35,6 +35,7 @@ pub fn start_runtime() -> ! {
     drivers::disk::atapi::init();
     fs::mount::set_disk_mount_enabled(ENABLE_DISK_INIT);
     fs::venusfs::init();
+    fs::init();
     drivers::mouse::init();
 
     trace_info!("[BOOT] Runtime initialization complete");

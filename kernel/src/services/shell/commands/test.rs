@@ -77,7 +77,7 @@ impl TestCommand {
         console.write_line("[USER_ELF] Building demo ELF image...");
         let image = kernel_core::process::elf::build_console_demo_elf(MESSAGE);
         trace_info!("[USER_ELF] built ELF ({} bytes)", image.len());
-        match kernel_core::process::spawn_user_process_from_elf(&image, "user_elf") {
+        match kernel_core::process::spawn_user_process_from_elf(&image, &["user_elf"], "/") {
             Ok((handle, task_id)) => {
                 console.write_line(&format!(
                     "[USER_ELF] Spawned PID {} (task {})",

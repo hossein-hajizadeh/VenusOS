@@ -80,7 +80,7 @@ iso: build $(KERNEL_ELF)
 	for app in $(MODULE_APPS); do cp welcome_app/target/$(TARGET_TRIPLE)/release/$$app iso_root/boot/apps/$$app.elf; done
 	mkdir -p iso_root/apps
 	for app in $(CDROM_APPS); do cp welcome_app/target/$(TARGET_TRIPLE)/release/$$app iso_root/apps/$$app.elf; done
-	echo 'VenusOS CD. Programs in /cdrom/apps can be started with: app run <name>' > iso_root/README.TXT
+	echo 'VenusOS CD. Programs in /media/cdrom/apps run by their name, e.g. fib' > iso_root/README.TXT
 	cp boot/grub.cfg iso_root/boot/grub/grub.cfg
 	@command -v $(GRUB_MKSTANDALONE) >/dev/null || (echo "Missing $(GRUB_MKSTANDALONE) for UEFI boot; install grub-efi-amd64 (or equivalent)" && exit 1)
 	mkdir -p iso_root/EFI/BOOT
@@ -94,7 +94,7 @@ runm0: iso $(DISK_IMG)
 run: iso $(DISK_IMG)
 	qemu-system-x86_64 -cdrom VenusOS.iso -drive format=raw,file=$(DISK_IMG),if=ide -serial stdio -m 512M
 
-# A second CD with only programs in /apps; inside VenusOS it shows up as /cdrom1.
+# A second CD with only programs in /apps; inside VenusOS it shows up as /media/cdrom1.
 apps-iso: build $(C_APP_ELFS) $(CPP_APP_ELFS)
 	rm -rf apps_root && mkdir -p apps_root/apps
 	for app in $(APPS_CD_APPS); do cp welcome_app/target/$(TARGET_TRIPLE)/release/$$app apps_root/apps/$$app.elf; done

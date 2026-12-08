@@ -9,14 +9,16 @@
 //!   entry in the record's system use area that holds the original name.
 
 use alloc::{string::String, vec, vec::Vec};
+use spin::Mutex;
 
-use crate::drivers::disk::atapi::{self, CD_SECTOR_SIZE};
+use crate::{
+    drivers::disk::atapi::{self, CD_SECTOR_SIZE},
+    fs::{vfs::FileSystem, Entry, Error, Stat},
+};
 
 const PVD_LBA: u32 = 16;
 const ROOT_RECORD_OFFSET: usize = 156;
 const FLAG_DIRECTORY: u8 = 0x02;
-/// Largest file `read_file` accepts, so a corrupt length cannot exhaust the heap.
-const MAX_FILE_SIZE: u32 = 16 * 1024 * 1024;
 
 #[derive(Debug)]
 pub enum IsoError {
@@ -25,8 +27,80 @@ pub enum IsoError {
     NotIso9660,
     NotFound,
     NotADirectory,
-    IsADirectory,
-    TooLarge,
+}
+
+impl From<IsoError> for Error {
+    fn from(err: IsoError) -> Self {
+        match err {
+            IsoError::NoDrive => Error::NoDevice,
+            IsoError::ReadFailed => Error::Io,
+            IsoError::NotIso9660 => Error::NotFormatted,
+            IsoError::NotFound => Error::NotFound,
+            IsoError::NotADirectory => Error::NotADirectory,
+        }
+    }
+}
+
+/// One CD drive as a file system in the tree (see `fs::vfs`), mounted at `/media/cdromN`.
+pub struct CdFs {
+    drive: usize,
+    /// The last path looked up and what it is. Reading a file in pieces asks for the same path
+    /// again and again, and finding it means reading every folder on the way from the root.
+    last: Mutex<Option<(String, DirEntry)>>,
+}
+
+impl CdFs {
+    pub fn new(drive: usize) -> Self {
+        Self {
+            drive,
+            last: Mutex::new(None),
+        }
+    }
+
+    fn find(&self, path: &str) -> Result<DirEntry, IsoError> {
+        if let Some((last_path, entry)) = self.last.lock().as_ref() {
+            if last_path == path {
+                return Ok(entry.clone());
+            }
+        }
+        let entry = lookup(self.drive, path)?;
+        *self.last.lock() = Some((String::from(path), entry.clone()));
+        Ok(entry)
+    }
+}
+
+impl FileSystem for CdFs {
+    fn kind(&self) -> &'static str {
+        "iso9660"
+    }
+
+    fn stat(&self, path: &str) -> Result<Stat, Error> {
+        let entry = self.find(path)?;
+        Ok(if entry.is_dir {
+            Stat::dir(false)
+        } else {
+            Stat::file(entry.size as u64, false)
+        })
+    }
+
+    fn list(&self, path: &str) -> Result<Vec<Entry>, Error> {
+        Ok(list_dir(self.drive, path)?
+            .into_iter()
+            .map(|e| Entry {
+                name: e.name,
+                is_dir: e.is_dir,
+                size: e.size as u64,
+            })
+            .collect())
+    }
+
+    fn read_at(&self, path: &str, offset: u64, out: &mut [u8]) -> Result<usize, Error> {
+        let entry = self.find(path)?;
+        if entry.is_dir {
+            return Err(Error::IsADirectory);
+        }
+        Ok(read_extent(self.drive, entry.lba, entry.size, offset, out)?)
+    }
 }
 
 #[derive(Clone)]
@@ -46,40 +120,10 @@ pub fn list_dir(drive: usize, path: &str) -> Result<Vec<DirEntry>, IsoError> {
     read_dir(drive, &dir)
 }
 
-/// Read a whole file into memory.
-pub fn read_file(drive: usize, path: &str) -> Result<Vec<u8>, IsoError> {
-    let file = lookup(drive, path)?;
-    if file.is_dir {
-        return Err(IsoError::IsADirectory);
-    }
-    if file.size > MAX_FILE_SIZE {
-        return Err(IsoError::TooLarge);
-    }
-    let mut data = Vec::with_capacity(file.size as usize);
-    let mut sector = vec![0u8; CD_SECTOR_SIZE];
-    let mut lba = file.lba;
-    while data.len() < file.size as usize {
-        read_sector(drive, lba, &mut sector)?;
-        let take = (file.size as usize - data.len()).min(CD_SECTOR_SIZE);
-        data.extend_from_slice(&sector[..take]);
-        lba += 1;
-    }
-    Ok(data)
-}
-
-/// Find a file once, for reading parts of it later with [`read_at`]: its first sector and its
-/// length. A file on a CD is one run of consecutive sectors.
-pub fn locate_file(drive: usize, path: &str) -> Result<(u32, u32), IsoError> {
-    let file = lookup(drive, path)?;
-    if file.is_dir {
-        return Err(IsoError::IsADirectory);
-    }
-    Ok((file.lba, file.size))
-}
-
 /// Read up to `out.len()` bytes from `offset` of the file that starts at sector `lba` and is
-/// `size` bytes long; returns how many (0 at the end). Only the sectors needed are read.
-pub fn read_at(
+/// `size` bytes long; returns how many (0 at the end). Only the sectors needed are read: a file
+/// on a CD is one run of consecutive sectors.
+fn read_extent(
     drive: usize,
     lba: u32,
     size: u32,

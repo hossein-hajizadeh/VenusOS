@@ -6,9 +6,9 @@ mod runtime_testing;
 mod system;
 mod test;
 
-pub use app::{AppCommand, WelcomeAppCommand};
+pub use app::{run_program, AppCommand, PathCommand, WelcomeAppCommand};
 pub use debug::DebugCommand;
-pub use fs::FsCommand;
+pub use fs::{CdCommand, FsCommand, PwdCommand};
 pub use rest::RestCommand;
 pub use runtime_testing::RuntimeTestingCommand;
 pub use system::SystemCommand;
@@ -22,6 +22,9 @@ pub fn init_commands(registry: &mut CommandRegistry) {
     registry.register(WelcomeAppCommand);
     registry.register(DebugCommand);
     registry.register(FsCommand);
+    registry.register(CdCommand);
+    registry.register(PwdCommand);
+    registry.register(PathCommand);
     registry.register(TestCommand);
     registry.register(RuntimeTestingCommand);
     registry.register(SystemCommand);

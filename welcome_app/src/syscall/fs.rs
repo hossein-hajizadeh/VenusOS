@@ -1,5 +1,5 @@
-//! File system calls. Paths are the same as in the shell: `/cdromN/...` is a CD, any other
-//! path is the disk.
+//! File system calls. Paths are the same as in the shell: one tree, with the disk at `/`, the
+//! CDs at `/media/cdromN` (`/media/cdrom` is the first), and `/tmp`, `/dev`, `/proc`.
 
 use super::raw;
 

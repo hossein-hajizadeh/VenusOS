@@ -100,18 +100,15 @@ pub fn list(args: &SyscallArgs) -> SyscallReturn {
 }
 
 fn map_fs_error(err: fs::Error) -> SyscallError {
-    use fs::{iso9660::IsoError, venusfs::FsError};
+    use fs::Error;
     match err {
-        fs::Error::ReadOnly => SyscallError::FsReadOnly,
-        fs::Error::Disk(FsError::NotFound | FsError::InvalidPath)
-        | fs::Error::Cdrom(IsoError::NotFound) => SyscallError::FsNotFound,
-        fs::Error::Disk(FsError::NameTooLong) => SyscallError::FsNameTooLong,
-        fs::Error::Disk(FsError::DirectoryFull) => SyscallError::FsDirectoryFull,
-        fs::Error::Disk(FsError::DiskFull) => SyscallError::FsDiskFull,
-        fs::Error::Disk(FsError::AlreadyExists) => SyscallError::FsAlreadyExists,
-        fs::Error::Disk(FsError::NotInitialized | FsError::InvalidFileSystem) => {
-            SyscallError::FsNotInitialized
-        }
+        Error::ReadOnly => SyscallError::FsReadOnly,
+        Error::NotFound => SyscallError::FsNotFound,
+        Error::NameTooLong => SyscallError::FsNameTooLong,
+        Error::TooManyFiles => SyscallError::FsDirectoryFull,
+        Error::NoSpace => SyscallError::FsDiskFull,
+        Error::AlreadyExists => SyscallError::FsAlreadyExists,
+        Error::NotFormatted | Error::NoDevice => SyscallError::FsNotInitialized,
         _ => SyscallError::Io,
     }
 }

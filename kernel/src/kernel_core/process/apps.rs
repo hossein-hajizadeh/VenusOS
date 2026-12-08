@@ -1,48 +1,76 @@
-//! Registry of user programs the shell can start by name.
+//! The programs the shell can start by name, and where it looks for them.
+//!
+//! A name such as `snake` is looked up in this order: the programs built into the kernel, the
+//! GRUB boot modules, then the folders of the search path (`PATH` on Linux), in order:
+//! `snake`, then `snake.elf`. The first one found runs. The default search path is
+//! [`DEFAULT_PATH`]; `path` in the shell shows or changes it.
 
 use alloc::{borrow::Cow, format, string::String, vec::Vec};
-use spin::Once;
+use spin::{Once, RwLock};
 
 use super::bundled_apps;
 use crate::{bootinfo::BootModule, fs, trace_info, trace_warn};
 
-/// Folder that `app list` scans on the disk and on every CD; `<name>.elf` there runs as
-/// `app run <name>`. `app install` copies programs into it on the disk.
+/// The folder on the disk that `app install` copies programs into.
 pub const APP_DIR: &str = "/apps";
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+/// Where programs are looked for, `:` between folders: the disk first, so an installed copy
+/// wins over the one on a CD. A folder that does not exist (no second CD) is skipped.
+pub const DEFAULT_PATH: &str = "/apps:/media/cdrom0/apps:/media/cdrom1/apps";
+
+/// The search path; empty means [`DEFAULT_PATH`].
+static SEARCH_PATH: RwLock<String> = RwLock::new(String::new());
+
+/// The search path as the shell shows it: folders separated by `:`.
+pub fn search_path() -> String {
+    let path = SEARCH_PATH.read();
+    if path.is_empty() {
+        String::from(DEFAULT_PATH)
+    } else {
+        path.clone()
+    }
+}
+
+pub fn set_search_path(path: &str) {
+    *SEARCH_PATH.write() = String::from(path);
+}
+
+fn search_dirs() -> Vec<String> {
+    search_path()
+        .split(':')
+        .filter(|dir| !dir.is_empty())
+        .map(String::from)
+        .collect()
+}
+
+#[derive(Clone, PartialEq, Eq)]
 pub enum AppSource {
     /// Embedded in the kernel image at build time.
     Builtin,
     /// Loaded by GRUB as a Multiboot2 module, so it can change without rebuilding the kernel.
     BootModule,
-    /// A file in /cdromN/apps, read from CD drive N when it is started.
-    Cdrom(usize),
-    /// A file in /apps on the disk, put there by `app install`.
-    Disk,
+    /// A file in a folder of the search path, read when it is started.
+    Folder(String),
 }
 
 impl AppSource {
-    pub fn label(self) -> String {
+    pub fn label(&self) -> &str {
         match self {
-            AppSource::Builtin => String::from("built-in"),
-            AppSource::BootModule => String::from("boot module"),
-            AppSource::Cdrom(drive) => format!("cdrom{}", drive),
-            AppSource::Disk => String::from("disk"),
+            AppSource::Builtin => "built-in",
+            AppSource::BootModule => "boot module",
+            AppSource::Folder(dir) => dir,
         }
     }
 }
 
 #[derive(Clone, Copy)]
-pub struct App {
-    pub name: &'static str,
-    pub source: AppSource,
-    pub image: &'static [u8],
+struct App {
+    name: &'static str,
+    image: &'static [u8],
 }
 
 const BUILTIN: &[App] = &[App {
     name: "welcome",
-    source: AppSource::Builtin,
     image: bundled_apps::WELCOME_APP_ELF,
 }];
 
@@ -69,11 +97,7 @@ pub fn register_boot_modules(modules: &[BootModule]) {
             }
             let name: &'static str = String::from(name).leak();
             trace_info!("[APP] boot module '{}' ({} bytes)", name, len);
-            apps.push(App {
-                name,
-                source: AppSource::BootModule,
-                image,
-            });
+            apps.push(App { name, image });
         }
         apps
     });
@@ -98,45 +122,56 @@ pub struct AppInfo {
     pub path: Option<String>,
 }
 
-/// Every program `app run <name>` knows by name: built-in, boot modules, then the `apps`
-/// folder on the disk and on every CD. When two have the same name, the first one wins, so an
-/// installed copy is used before the one on the CD.
+/// Every program the shell knows by name, in the order they are looked for. When two have the
+/// same name, the first one wins.
 pub fn list() -> Vec<AppInfo> {
-    let mut apps: Vec<AppInfo> = BUILTIN
-        .iter()
-        .chain(module_apps())
-        .map(|app| AppInfo {
+    let mut apps: Vec<AppInfo> = in_memory()
+        .map(|(app, source)| AppInfo {
             name: String::from(app.name),
-            source: app.source,
+            source,
             size: app.image.len(),
             path: None,
         })
         .collect();
-    collect_folder(&mut apps, String::from(APP_DIR), AppSource::Disk);
-    for (drive, (cdrom, _)) in fs::cdrom_drives().into_iter().enumerate() {
-        collect_folder(
-            &mut apps,
-            format!("/{}{}", cdrom, APP_DIR),
-            AppSource::Cdrom(drive),
-        );
+    for dir in search_dirs() {
+        let Ok(entries) = fs::list_dir(&dir) else {
+            continue;
+        };
+        for entry in entries.iter().filter(|e| !e.is_dir) {
+            if let Some(name) = entry.name.strip_suffix(".elf") {
+                apps.push(AppInfo {
+                    name: String::from(name),
+                    source: AppSource::Folder(dir.clone()),
+                    size: entry.size as usize,
+                    path: Some(fs::join(&dir, &entry.name)),
+                });
+            }
+        }
     }
     apps
 }
 
-fn collect_folder(apps: &mut Vec<AppInfo>, dir: String, source: AppSource) {
-    let Ok(entries) = fs::list_dir(&dir) else {
-        return;
-    };
-    for entry in entries.iter().filter(|e| !e.is_dir) {
-        if let Some(name) = entry.name.strip_suffix(".elf") {
-            apps.push(AppInfo {
-                name: String::from(name),
-                source,
-                size: entry.size as usize,
-                path: Some(format!("{}/{}", dir, entry.name)),
-            });
+fn in_memory() -> impl Iterator<Item = (&'static App, AppSource)> {
+    BUILTIN
+        .iter()
+        .map(|app| (app, AppSource::Builtin))
+        .chain(module_apps().iter().map(|app| (app, AppSource::BootModule)))
+}
+
+/// Where the program called `name` is: in memory, or the path of its file in the search path.
+fn find(name: &str) -> Option<Result<&'static App, String>> {
+    if let Some((app, _)) = in_memory().find(|(app, _)| app.name == name) {
+        return Some(Ok(app));
+    }
+    for dir in search_dirs() {
+        for file in [String::from(name), format!("{}.elf", name)] {
+            let path = fs::join(&dir, &file);
+            if matches!(fs::stat(&path), Ok(stat) if stat.kind == fs::Kind::File) {
+                return Some(Err(path));
+            }
         }
     }
+    None
 }
 
 #[derive(Debug)]
@@ -146,40 +181,32 @@ pub enum AppError {
     File(fs::Error),
 }
 
-/// Get a program's ELF image. Anything with a `/` is a path (`/cdrom1/apps/fib.elf` on a CD,
-/// `/fib.elf` on the disk); otherwise it must be a name that `list` shows.
-pub fn load(name_or_path: &str) -> Result<Cow<'static, [u8]>, AppError> {
-    if name_or_path.contains('/') {
-        return fs::read_file(name_or_path)
-            .map(Cow::Owned)
-            .map_err(AppError::File);
-    }
-    let name = name_or_path;
-    if let Some(app) = BUILTIN
-        .iter()
-        .chain(module_apps())
-        .find(|app| app.name == name)
-    {
-        return Ok(Cow::Borrowed(app.image));
-    }
-    let path = list()
-        .into_iter()
-        .find(|app| app.name == name)
-        .and_then(|app| app.path)
-        .ok_or(AppError::UnknownName)?;
+/// Get a program's ELF image. Anything with a `/` is a path, from the folder `cwd` if it does
+/// not start with `/` (`./hello.elf`, `/media/cdrom1/apps/fib.elf`); a plain name is looked
+/// up (see the top of this file).
+pub fn load(name_or_path: &str, cwd: &str) -> Result<Cow<'static, [u8]>, AppError> {
+    let path = if name_or_path.contains('/') {
+        fs::join(cwd, name_or_path)
+    } else {
+        match find(name_or_path).ok_or(AppError::UnknownName)? {
+            Ok(app) => return Ok(Cow::Borrowed(app.image)),
+            Err(path) => path,
+        }
+    };
     fs::read_file(&path).map(Cow::Owned).map_err(AppError::File)
 }
 
-/// Copy a program onto the disk into /apps, from a path (usually on a CD) or from a name that
-/// `list` shows. Returns the new path, e.g. `/apps/primes.elf`.
-pub fn install(name_or_path: &str) -> Result<String, AppError> {
+/// Copy a program onto the disk into /apps, from a path (usually on a CD) or from a name found
+/// in the search path outside /apps. Returns the new path, e.g. `/apps/primes.elf`.
+pub fn install(name_or_path: &str, cwd: &str) -> Result<String, AppError> {
     let from = if name_or_path.contains('/') {
-        String::from(name_or_path)
+        fs::join(cwd, name_or_path)
     } else {
         list()
             .into_iter()
-            .find(|app| app.name == name_or_path && app.source != AppSource::Disk)
-            .and_then(|app| app.path)
+            .filter(|app| app.name == name_or_path)
+            .filter_map(|app| app.path)
+            .find(|path| fs::parent(path) != APP_DIR)
             .ok_or(AppError::UnknownName)?
     };
     let mut file = String::from(fs::file_name(&from));

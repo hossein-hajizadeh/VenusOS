@@ -38,6 +38,11 @@ pub fn remaining_frames() -> u64 {
     FRAME_ALLOCATOR.lock().remaining_frames()
 }
 
+/// How many 4 KiB frames the allocator manages, used or not.
+pub fn total_frames() -> u64 {
+    FRAME_ALLOCATOR.lock().total_frames as u64
+}
+
 pub fn zero_frame(frame: PhysFrame) {
     unsafe {
         ptr::write_bytes(

@@ -35,16 +35,26 @@ The name is a tribute to my wife, Venus.
   file sector by sector; a file that outgrows its run takes the free sectors after it or moves,
   and gets twice the room it needs. `fs copy`, `fs move`, `fs rename`, `fs delete`, `fs mkdir`,
   `fs rmdir`
-- Read-only ISO9660 (with Rock Ridge names) for CDs; one path namespace: `/cdrom0/...`,
-  `/cdrom1/...` are the CD drives (`/cdrom` is short for `/cdrom0`), every other path is the disk
-  (`fs ls /cdrom/apps`, `fs cat /cdrom/readme.txt`)
+- Read-only ISO9660 (with Rock Ridge names) for CDs
+- One tree of folders over several file systems, as on Linux (a virtual file system with a mount
+  table; a new kind of file system implements one trait and is mounted):
+
+  | Where | What |
+  |---|---|
+  | `/` | VenusFS on the disk |
+  | `/media/cdrom0`, `/media/cdrom1` | the CD drives (`/media/cdrom` is the first one) |
+  | `/tmp` | files in memory, gone at the next boot (up to 4 MiB) |
+  | `/dev` | devices: `null`, `zero`, `random`, `tty` |
+  | `/proc` | system facts as text, made when read: `uptime`, `version`, `meminfo`, `cpuinfo`, `mounts`, `<pid>/status` |
 - VGA text console and a linear framebuffer console with a bitmap font; it understands the
   ANSI escape sequences that move the cursor and clear the screen
 - Real-time clock (CMOS), read at boot for the date and time
 - PS/2 keyboard and mouse (with a cursor on the framebuffer; the mouse is switched off for now,
   `MOUSE_ENABLED` in `drivers/mouse/mod.rs`), serial port (COM1)
 - An interactive shell with history, tab completion and line editing (Left/Right, Home/End,
-  Backspace and Delete anywhere in the line; programs get the same editing in `read_line`)
+  Backspace and Delete anywhere in the line; programs get the same editing in `read_line`), a
+  current folder (`cd`, `pwd`, shown in the prompt), wildcards (`fs delete *.txt`) and programs
+  started by their name alone, looked up in a search path (`path`), with arguments (`fib 20`)
 - A runtime test framework that runs test suites inside the kernel (`utest`)
 - A trace/log system with levels and filters, printed to serial and console
 
@@ -67,7 +77,7 @@ kernel/
       syscall/        system call dispatch; linux/ has the Linux calls for C programs
       ipc/, mmio/
     drivers/          serial, keyboard, mouse, timer, real-time clock, PCI, ATA disk, display
-    fs/               block devices, mount table, VenusFS
+    fs/               the file tree (vfs.rs), VenusFS, ISO9660, /dev, /proc, /tmp
     services/         console service, shell and its commands, status bar
     runtime_testing/  in-kernel test suites
     libs/             trace, syscall wrappers, small utilities
@@ -101,12 +111,16 @@ The simplest way is to put it on the CD:
 
 1. Add `welcome_app/src/bin/<name>.rs` (copy `fib.rs`).
 2. Add the name to `CDROM_APPS` in the `Makefile`; it is copied to `/apps/<name>.elf` on the ISO,
-   which the kernel sees as `/cdrom/apps/<name>.elf`.
-3. `make iso`, boot, then `app list` and `app run <name>`.
+   which the kernel sees as `/media/cdrom/apps/<name>.elf`.
+3. `make iso`, boot, then type `<name>`.
 
-The kernel reads `/cdrom/apps` every time `app list` runs and loads the file only when the program
-is started. `app run` takes a name that `app list` shows, or a path to any ELF file:
-`app run /cdrom/apps/fib.elf` (CD) or `app run /fib.elf` (disk).
+A name typed in the shell that is not a shell command is a program. It is looked for in this
+order: the programs built into the kernel, the boot modules, then the folders of the search path,
+`/apps:/media/cdrom0/apps:/media/cdrom1/apps` (`path` shows or changes it), as `<name>` and then
+`<name>.elf`. The file is read only when the program starts. A word with a `/` is a path to any
+ELF file: `./hello.elf`, `/media/cdrom/apps/fib.elf`. The words after the name are the program's
+arguments (`argv`), and it starts in the shell's current folder. `app list` shows every program
+found and where; `app run <name>` does the same as the name alone.
 
 A program can also be loaded by GRUB as a Multiboot2 module (`MODULE_APPS` in the `Makefile` and a
 `module2 /boot/apps/<name>.elf <name>` line in `boot/grub.cfg`). GRUB puts it in memory next to the
@@ -116,13 +130,17 @@ kernel; the kernel finds it in the boot information and copies it into its heap.
 
 ```
 fs format                                # once, on a new disk
-fs copy /cdrom/readme.txt /docs/         # CD -> disk; a path ending in / is a folder
-fs rename /docs/readme.txt notes.txt     # stays in /docs
-fs move /docs/notes.txt /                # also: fs cut
-fs ls /docs
-app install /cdrom1/apps/primes.elf      # copies to /apps/primes.elf on the disk
-app install fib                          # by name, if app list shows it on a CD
-app run primes                           # the copy on the disk is used first
+fs mkdir docs
+cd /media/cdrom                          # the prompt shows the current folder
+fs copy readme.txt /docs/                # CD -> disk; a path ending in / is a folder
+cd /docs
+fs rename readme.txt notes.txt           # stays in /docs
+fs copy /media/cdrom/apps/*.elf /tmp     # wildcards: the shell expands them
+fs delete /tmp/*.elf
+fs cat /proc/mounts                      # what is mounted where
+app install /media/cdrom1/apps/primes.elf  # copies to /apps/primes.elf on the disk
+app install fib                          # by name, if it is on a CD
+primes                                   # the copy on the disk is used first
 app remove primes
 ```
 
@@ -130,9 +148,9 @@ app remove primes
 
 `make apps-iso` builds `apps.iso` with the programs from `APPS_CD_APPS` (`primes`, and `calc`, a
 calculator for the four basic operations) in `/apps`.
-`make run-apps-cd` boots VenusOS with it in a second drive. `fs ls` shows each drive with its IDE
-position (`cdrom0/  CD drive on IDE 1:0`), and `app list` collects the `apps` folder of every CD.
-Any CD works, as long as the programs are in a top-level `apps` folder.
+`make run-apps-cd` boots VenusOS with it in a second drive, at `/media/cdrom1` (`fs ls /media`).
+Its `apps` folder is in the search path, so its programs run by name. Any CD works, as long as
+the programs are in a top-level `apps` folder.
 
 In VMware the CD drives have to be on the IDE controller (not SATA), because only the legacy IDE
 ports are supported. Drives are numbered in this order: IDE 1:0, IDE 1:1, IDE 0:1.
@@ -156,8 +174,8 @@ A program calls the kernel with `int 0x80`: the number in `rax`, arguments in `r
 | 20 | exit | exit code | does not return |
 | 21 | process id | | the id |
 
-File paths are the same as in the shell, so a program can read from `/cdrom/...`; CDs are
-read-only (error -30).
+File paths are the same as in the shell, so a program can read from `/media/cdrom/...`; CDs and
+`/proc` are read-only (error -30).
 
 ## C and C++ programs
 
@@ -200,8 +218,11 @@ What a C program gets:
   and `write` go straight to the disk or the CD and touch only the sectors involved, so a write
   is on the disk when the call returns and a big file is never held in memory. `dup`/`dup2`
   give a second number for an open file, so `dup2(file, 1)` sends `printf` into the file.
+  `/dev/null`, `/dev/zero` and `/dev/random` work as on Linux, and opening `/dev/tty` gives the
+  terminal.
 - **Folders**: `opendir`/`readdir` (`getdents64`), `mkdir`, `rmdir`, and a current folder per
-  process (`chdir`, `getcwd`) that relative paths start from. VenusFS has no folder entries (a
+  process (`chdir`, `getcwd`) that relative paths start from; it starts as the shell's current
+  folder. VenusFS has no folder entries (a
   folder is the shared beginning of file names), so an empty folder is kept by a hidden empty
   file named `.` in it; the shell has `fs mkdir` and `fs rmdir` too.
 - **Time**: `time`, `gettimeofday` and `clock_gettime` give the date from the CMOS real-time

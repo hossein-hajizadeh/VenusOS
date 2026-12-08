@@ -8,6 +8,8 @@ use spin::{Mutex, Once};
 
 mod commands;
 mod completion;
+pub mod cwd;
+mod glob;
 mod registry;
 
 use commands::init_commands;
@@ -82,13 +84,13 @@ pub fn start() {
     let console = ConsoleClient::connect().expect("console service not initialized");
 
     console.write_line("VenusOS Shell v0.1.0");
-    console.write_line("Type 'system help' for available commands.");
+    console.write_line("Type 'system help' for available commands, or a program's name to run it.");
     console.write_line("");
 
-    let mut buffer = [0u8; 80];
+    let mut buffer = [0u8; 256];
 
     loop {
-        console.write("venus> ");
+        console.write(&alloc::format!("venus:{}> ", cwd::current()));
         let len = console.read_line("", &mut buffer);
 
         if len == 0 {

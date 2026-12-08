@@ -43,7 +43,7 @@ pub extern "C" fn start() -> ! {
     }
 
     let mut readme = [0u8; 256];
-    match fs::read("/cdrom/readme.txt", &mut readme) {
+    match fs::read("/media/cdrom/readme.txt", &mut readme) {
         Ok(len) => {
             let _ = console::write("from the CD: ");
             let _ = console::write(core::str::from_utf8(&readme[..len]).unwrap_or("?"));

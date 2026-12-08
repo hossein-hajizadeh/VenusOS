@@ -1,5 +1,5 @@
-use core::sync::atomic::{AtomicU16, Ordering};
 use crate::libs::utils::IrqMutex;
+use core::sync::atomic::{AtomicU16, Ordering};
 use x86_64::{registers::control::Cr3, VirtAddr};
 
 use crate::trace_info;
@@ -85,6 +85,32 @@ pub fn kernel_process() -> ProcessHandle {
     let handle = create_process(AddressSpace::kernel()).expect("no slot for kernel process");
     KERNEL_PROCESS_ID.store(handle.id().raw(), Ordering::Release);
     handle
+}
+
+/// The name and starting folder of each user process: (pid, name, folder). Kept apart from
+/// `ProcessRecord`, which is `Copy` and so cannot hold a `String`.
+static DETAILS: IrqMutex<alloc::vec::Vec<(u16, alloc::string::String, alloc::string::String)>> =
+    IrqMutex::new(alloc::vec::Vec::new());
+
+/// A process's name (`argv[0]`) and the folder it started in (the shell's current folder
+/// then), for `/proc` and for the C programs' current folder.
+pub fn details(pid: u16) -> Option<(alloc::string::String, alloc::string::String)> {
+    DETAILS
+        .lock()
+        .iter()
+        .find(|(p, _, _)| *p == pid)
+        .map(|(_, name, cwd)| (name.clone(), cwd.clone()))
+}
+
+/// The ids of the processes that are running.
+pub fn running_pids() -> alloc::vec::Vec<u16> {
+    let table = PROCESS_TABLE.lock();
+    table
+        .iter()
+        .flatten()
+        .filter(|record| record.state == ProcessState::Running)
+        .map(|record| record.id.raw())
+        .collect()
 }
 
 fn lookup(id: ProcessId) -> Option<ProcessRecord> {
@@ -188,10 +214,12 @@ pub struct LoadedUserProcess {
 }
 
 /// Create a new user process by loading a 64-bit ELF image into a fresh address space.
-/// `name` becomes the program's `argv[0]`.
+/// `args` become the program's `argv` (`args[0]` is its name); `cwd` is the folder it starts
+/// in.
 pub fn create_user_process_from_elf(
     image: &[u8],
-    name: &str,
+    args: &[&str],
+    cwd: &str,
 ) -> Result<LoadedUserProcess, ProcessError> {
     use crate::kernel_core::execution::{initial_stack, load_elf_image, ElfLoadError};
 
@@ -208,11 +236,15 @@ pub fn create_user_process_from_elf(
     })?;
 
     // argc, argv, envp and the auxiliary vector, as a Linux program expects them.
-    let stack = initial_stack::build(&address_space, DEFAULT_USER_STACK_TOP, &[name], &load_info)
+    let stack = initial_stack::build(&address_space, DEFAULT_USER_STACK_TOP, args, &load_info)
         .map_err(|_| ProcessError::MapFailed)?;
     let stack = VirtAddr::new(stack);
 
     let handle = create_process(address_space)?;
+    let name = args.first().copied().unwrap_or("?");
+    DETAILS
+        .lock()
+        .push((handle.id().raw(), name.into(), cwd.into()));
     set_user_entry(handle.id(), load_info.entry, stack, load_info.end)
         .map_err(|_| ProcessError::ProcessNotFound)?;
     Ok(LoadedUserProcess {
@@ -222,12 +254,14 @@ pub fn create_user_process_from_elf(
     })
 }
 
-/// Spawn a task that loads the ELF into user mode and begins execution.
+/// Spawn a task that loads the ELF into user mode and begins execution (see
+/// [`create_user_process_from_elf`] for `args` and `cwd`).
 pub fn spawn_user_process_from_elf(
     image: &[u8],
-    name: &str,
+    args: &[&str],
+    cwd: &str,
 ) -> Result<(ProcessHandle, TaskId), ProcessError> {
-    let loaded = create_user_process_from_elf(image, name)?;
+    let loaded = create_user_process_from_elf(image, args, cwd)?;
     match scheduler::spawn_user(user_process_entry, loaded.handle) {
         Ok(task_id) => {
             crate::trace_info!(
@@ -346,6 +380,9 @@ pub fn process_exit(exit_code: i32) -> ! {
 fn cleanup_process_resources(process_id: ProcessId) {
     // Files a C program left open (their data is already on the disk).
     crate::kernel_core::syscall::linux::release_process(process_id.raw());
+    DETAILS
+        .lock()
+        .retain(|(pid, _, _)| *pid != process_id.raw());
 
     // Clean up address space
     if let Err(err) = cleanup_address_space(process_id) {
