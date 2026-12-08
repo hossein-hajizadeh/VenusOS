@@ -2,7 +2,7 @@
 //!
 //! An ATAPI drive sits on the same IDE controller as an ATA disk, but it does not understand
 //! READ SECTORS. Instead the host sends the PACKET command (0xA0) followed by a 12-byte SCSI
-//! command block, here READ(10), and then reads the 2048-byte sector from the data port.
+//! command block, here READ(10), and then reads the 2048-byte sectors from the data port.
 
 use core::{
     hint::spin_loop,
@@ -15,6 +15,12 @@ use super::DiskError;
 use crate::{trace_info, trace_warn};
 
 pub const CD_SECTOR_SIZE: usize = 2048;
+/// The most sectors one `read_sectors` call asks for (64 KiB): one command for many sectors
+/// instead of one each.
+pub const MAX_SECTORS_PER_READ: usize = 32;
+/// The most bytes the drive may hand over before it waits for the next DRQ (a whole number
+/// of sectors below 64 KiB, the limit of the byte-count registers).
+const MAX_BYTES_PER_DRQ: usize = 31 * CD_SECTOR_SIZE;
 
 const CMD_IDENTIFY: u8 = 0xEC;
 const CMD_IDENTIFY_PACKET: u8 = 0xA1;
@@ -89,11 +95,13 @@ pub fn drive_slot(drive: usize) -> Option<(u8, u8)> {
     Some((code / 2, code % 2))
 }
 
-/// Read one 2048-byte sector from a drive. Retries a few times because the first command
+/// Read the sectors from `lba` on that fill `buffer`, whose length is a whole number of
+/// sectors, at most `MAX_SECTORS_PER_READ`. Retries a few times because the first command
 /// after the media changes is answered with an error ("unit attention").
-pub fn read_sector(drive: usize, lba: u32, buffer: &mut [u8]) -> Result<(), DiskError> {
+pub fn read_sectors(drive: usize, lba: u32, buffer: &mut [u8]) -> Result<(), DiskError> {
     let (channel, position) = drive_slot(drive).ok_or(DiskError::NoDevice)?;
-    if buffer.len() < CD_SECTOR_SIZE {
+    let sectors = buffer.len() / CD_SECTOR_SIZE;
+    if sectors == 0 || buffer.len() % CD_SECTOR_SIZE != 0 || sectors > MAX_SECTORS_PER_READ {
         return Err(DiskError::BufferTooSmall);
     }
     let channel = CHANNELS[channel as usize];
@@ -110,12 +118,13 @@ pub fn read_sector(drive: usize, lba: u32, buffer: &mut [u8]) -> Result<(), Disk
 }
 
 unsafe fn read_once(ch: Channel, drive: u8, lba: u32, buffer: &mut [u8]) -> Result<(), DiskError> {
+    let sectors = (buffer.len() / CD_SECTOR_SIZE) as u16;
     wait_not_busy(ch)?;
     Port::<u8>::new(ch.io + 6).write(0xA0 | (drive << 4));
     io_delay(ch);
     Port::<u8>::new(ch.io + 1).write(0); // features: PIO, no DMA
-    Port::<u8>::new(ch.io + 4).write((CD_SECTOR_SIZE & 0xFF) as u8); // max bytes per DRQ
-    Port::<u8>::new(ch.io + 5).write((CD_SECTOR_SIZE >> 8) as u8);
+    Port::<u8>::new(ch.io + 4).write((MAX_BYTES_PER_DRQ & 0xFF) as u8);
+    Port::<u8>::new(ch.io + 5).write((MAX_BYTES_PER_DRQ >> 8) as u8);
     Port::<u8>::new(ch.io + 7).write(CMD_PACKET);
     wait_data_ready(ch)?;
 
@@ -127,8 +136,8 @@ unsafe fn read_once(ch: Channel, drive: u8, lba: u32, buffer: &mut [u8]) -> Resu
         (lba >> 8) as u8,
         lba as u8,
         0,
-        0, // transfer length, high byte
-        1, // transfer length, low byte: one sector
+        (sectors >> 8) as u8, // transfer length in sectors
+        sectors as u8,
         0,
         0,
         0,
@@ -138,18 +147,21 @@ unsafe fn read_once(ch: Channel, drive: u8, lba: u32, buffer: &mut [u8]) -> Resu
         data.write(u16::from_le_bytes([pair[0], pair[1]]));
     }
 
-    wait_data_ready(ch)?;
-    let low = Port::<u8>::new(ch.io + 4).read() as usize;
-    let high = Port::<u8>::new(ch.io + 5).read() as usize;
-    let count = ((high << 8) | low).min(CD_SECTOR_SIZE);
-    for chunk in buffer[..count].chunks_mut(2) {
-        let word = data.read().to_le_bytes();
-        chunk.copy_from_slice(&word[..chunk.len()]);
+    // The data comes in blocks; before each one the drive sets DRQ and says in the byte-count
+    // registers how long it is.
+    let mut done = 0;
+    while done < buffer.len() {
+        wait_data_ready(ch)?;
+        let low = Port::<u8>::new(ch.io + 4).read() as usize;
+        let high = Port::<u8>::new(ch.io + 5).read() as usize;
+        let count = ((high << 8) | low).min(buffer.len() - done) & !1;
+        if count == 0 {
+            return Err(DiskError::DeviceFault);
+        }
+        super::read_words(ch.io, &mut buffer[done..done + count]);
+        done += count;
     }
     wait_not_busy(ch)?;
-    if count < CD_SECTOR_SIZE {
-        return Err(DiskError::DeviceFault);
-    }
     Ok(())
 }
 

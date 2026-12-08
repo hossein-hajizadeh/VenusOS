@@ -108,14 +108,7 @@ pub fn read_sector(lba: u32, buffer: &mut [u8]) -> Result<(), DiskError> {
         Port::<u8>::new(REG_COMMAND_STATUS).write(CMD_READ_SECTORS);
         wait_data_ready()?;
 
-        let mut data_port = Port::<u16>::new(REG_DATA);
-        for chunk in buffer[..SECTOR_SIZE].chunks_mut(2) {
-            let word = data_port.read();
-            chunk[0] = (word & 0xFF) as u8;
-            if chunk.len() > 1 {
-                chunk[1] = (word >> 8) as u8;
-            }
-        }
+        super::read_words(REG_DATA, &mut buffer[..SECTOR_SIZE]);
     }
 
     Ok(())
@@ -140,12 +133,7 @@ pub fn write_sector(lba: u32, buffer: &[u8]) -> Result<(), DiskError> {
         Port::<u8>::new(REG_COMMAND_STATUS).write(CMD_WRITE_SECTORS);
         wait_data_ready()?;
 
-        let mut data_port = Port::<u16>::new(REG_DATA);
-        for chunk in buffer[..SECTOR_SIZE].chunks(2) {
-            let lo = chunk[0] as u16;
-            let hi = if chunk.len() > 1 { chunk[1] as u16 } else { 0 };
-            data_port.write((hi << 8) | lo);
-        }
+        super::write_words(REG_DATA, &buffer[..SECTOR_SIZE]);
         wait_not_busy()?;
     }
 

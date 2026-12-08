@@ -12,7 +12,7 @@ use alloc::{string::String, vec, vec::Vec};
 use spin::Mutex;
 
 use crate::{
-    drivers::disk::atapi::{self, CD_SECTOR_SIZE},
+    drivers::disk::atapi::{self, CD_SECTOR_SIZE, MAX_SECTORS_PER_READ},
     fs::{vfs::FileSystem, Entry, Error, Stat},
 };
 
@@ -122,7 +122,8 @@ pub fn list_dir(drive: usize, path: &str) -> Result<Vec<DirEntry>, IsoError> {
 
 /// Read up to `out.len()` bytes from `offset` of the file that starts at sector `lba` and is
 /// `size` bytes long; returns how many (0 at the end). Only the sectors needed are read: a file
-/// on a CD is one run of consecutive sectors.
+/// on a CD is one run of consecutive sectors, so whole sectors go straight into `out`, many
+/// with one command, and only a part sector at either end goes through a sector buffer.
 fn read_extent(
     drive: usize,
     lba: u32,
@@ -139,8 +140,16 @@ fn read_extent(
     while done < n {
         let pos = offset as usize + done;
         let within = pos % CD_SECTOR_SIZE;
+        let at = lba + (pos / CD_SECTOR_SIZE) as u32;
+        let whole = ((n - done) / CD_SECTOR_SIZE).min(MAX_SECTORS_PER_READ);
+        if within == 0 && whole > 0 {
+            let take = whole * CD_SECTOR_SIZE;
+            read_sectors(drive, at, &mut out[done..done + take])?;
+            done += take;
+            continue;
+        }
         let take = (CD_SECTOR_SIZE - within).min(n - done);
-        read_sector(drive, lba + (pos / CD_SECTOR_SIZE) as u32, &mut sector)?;
+        read_sectors(drive, at, &mut sector)?;
         out[done..done + take].copy_from_slice(&sector[within..within + take]);
         done += take;
     }
@@ -165,7 +174,7 @@ fn lookup(drive: usize, path: &str) -> Result<DirEntry, IsoError> {
 
 fn root(drive: usize) -> Result<DirEntry, IsoError> {
     let mut sector = vec![0u8; CD_SECTOR_SIZE];
-    read_sector(drive, PVD_LBA, &mut sector)?;
+    read_sectors(drive, PVD_LBA, &mut sector)?;
     if sector[0] != 1 || &sector[1..6] != b"CD001" {
         return Err(IsoError::NotIso9660);
     }
@@ -183,7 +192,7 @@ fn read_dir(drive: usize, dir: &DirEntry) -> Result<Vec<DirEntry>, IsoError> {
     let mut sector = vec![0u8; CD_SECTOR_SIZE];
     let sectors = (dir.size as usize).div_ceil(CD_SECTOR_SIZE) as u32;
     for i in 0..sectors {
-        read_sector(drive, dir.lba + i, &mut sector)?;
+        read_sectors(drive, dir.lba + i, &mut sector)?;
         let mut pos = 0;
         while pos < CD_SECTOR_SIZE {
             let len = sector[pos] as usize;
@@ -255,11 +264,11 @@ fn rock_ridge_name(mut area: &[u8]) -> Option<String> {
     None
 }
 
-fn read_sector(drive: usize, lba: u32, buffer: &mut [u8]) -> Result<(), IsoError> {
+fn read_sectors(drive: usize, lba: u32, buffer: &mut [u8]) -> Result<(), IsoError> {
     if drive >= atapi::drive_count() {
         return Err(IsoError::NoDrive);
     }
-    atapi::read_sector(drive, lba, buffer).map_err(|_| IsoError::ReadFailed)
+    atapi::read_sectors(drive, lba, buffer).map_err(|_| IsoError::ReadFailed)
 }
 
 fn u32_le(bytes: &[u8], offset: usize) -> u32 {
