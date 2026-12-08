@@ -21,7 +21,7 @@ use x86_64::{
 use crate::{
     kernel_core::{
         memory::mem,
-        process::{AddressSpace, DEFAULT_USER_STACK_SIZE, DEFAULT_USER_STACK_TOP, USER_VIRT_BASE},
+        process::{AddressSpace, USER_STACK_LOWEST, USER_VIRT_BASE},
     },
     trace_info,
 };
@@ -31,7 +31,7 @@ use crate::{
 pub const PIE_LOAD_BASE: u64 = USER_VIRT_BASE + 0x40_0000;
 
 /// Segments must stay inside user space and below the user stack.
-const USER_LOAD_END: u64 = DEFAULT_USER_STACK_TOP - DEFAULT_USER_STACK_SIZE;
+const USER_LOAD_END: u64 = USER_STACK_LOWEST;
 
 /// Result of loading an ELF image.
 pub struct ElfLoadResult {
@@ -101,7 +101,11 @@ pub fn load_elf_image(space: &AddressSpace, image: &[u8]) -> Result<ElfLoadResul
         .ok_or(ElfLoadError::AddressOverflow)?;
     trace_info!(
         "[ELF] {} at base {:#x}, entry {:#x}, {} program headers",
-        if base == 0 { "fixed-address" } else { "position-independent" },
+        if base == 0 {
+            "fixed-address"
+        } else {
+            "position-independent"
+        },
         base,
         entry,
         header.program_header_count

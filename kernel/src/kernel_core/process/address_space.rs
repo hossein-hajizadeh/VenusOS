@@ -8,13 +8,19 @@ use crate::kernel_core::memory::mem::{self, VmError};
 
 /// 1 MiB, mapped when the program starts: C and C++ programs keep arrays on the stack, and the
 /// WebAssembly interpreter with WASI (Rust, rust_apps/src/bin/wasm.rs) goes past 64 KiB.
-/// Linux gives 8 MiB that grows on demand; VenusOS does not grow stacks yet.
 pub const DEFAULT_USER_STACK_SIZE: u64 = 0x10_0000;
+/// How far the stack may grow, as on Linux: 8 MiB. Below the first `DEFAULT_USER_STACK_SIZE` a
+/// page is mapped the first time the program touches it ([`AddressSpace::grow_stack`]), so a
+/// program pays only for the stack it uses. .NET's runtime run by the WebAssembly interpreter
+/// needs more than 1 MiB.
+pub const USER_STACK_LIMIT: u64 = 0x80_0000;
 pub const USER_VIRT_BASE: u64 = 0x0000_0080_0000_0000;
 const USER_VIRT_SPAN: u64 = 0x0000_0080_0000_0000;
 /// The first address above user space.
 pub const USER_VIRT_END: u64 = USER_VIRT_BASE + USER_VIRT_SPAN;
 pub const DEFAULT_USER_STACK_TOP: u64 = USER_VIRT_BASE + USER_VIRT_SPAN - 0x1000;
+/// The lowest address the stack may grow down to; nothing else is put above it.
+pub const USER_STACK_LOWEST: u64 = DEFAULT_USER_STACK_TOP - USER_STACK_LIMIT;
 pub(crate) const KERNEL_PML4_BASE: usize = 256;
 pub(crate) const PML4_ENTRIES: usize = 512;
 
@@ -115,6 +121,24 @@ impl AddressSpace {
         combined |= PageTableFlags::PRESENT;
         mem::map_frame_in_space(self.root, virt_addr, frame, combined)
             .map_err(AddressSpaceError::from)
+    }
+
+    /// Grow the running program's stack down to `addr`, if `addr` is in the part of the stack
+    /// that is not mapped when the program starts: map a zeroed page there. True if it did, and
+    /// the access that faulted can be tried again.
+    pub fn grow_stack(addr: u64) -> bool {
+        if !(USER_STACK_LOWEST..DEFAULT_USER_STACK_TOP - DEFAULT_USER_STACK_SIZE).contains(&addr) {
+            return false;
+        }
+        let (root, _) = Cr3::read();
+        let space = AddressSpace { root };
+        let page = addr & !(Size4KiB::SIZE - 1);
+        if mem::translate_in_space(root, page).is_some() {
+            return false;
+        }
+        space
+            .map_zeroed_user(page, PageTableFlags::WRITABLE | PageTableFlags::NO_EXECUTE)
+            .is_ok()
     }
 
     pub fn map_user_stack(&self, size_bytes: u64, top: u64) -> Result<u64, AddressSpaceError> {

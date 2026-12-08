@@ -7,7 +7,7 @@
 //! would need something VenusOS does not have, it says so with an error, as Linux would.
 
 use crate::{
-    kernel_core::process::{self, DEFAULT_USER_STACK_SIZE},
+    kernel_core::process::{self, USER_STACK_LIMIT},
     trace_info, trace_warn,
 };
 
@@ -60,7 +60,7 @@ pub fn prlimit64(resource: u64, new_limit: u64, old_limit: u64) -> SysResult<i64
     }
     if old_limit != 0 {
         let limit = match resource {
-            RLIMIT_STACK => DEFAULT_USER_STACK_SIZE,
+            RLIMIT_STACK => USER_STACK_LIMIT,
             RLIMIT_NOFILE => super::files::MAX_FDS,
             _ => RLIM_INFINITY,
         };

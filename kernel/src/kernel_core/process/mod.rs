@@ -16,7 +16,7 @@ use crate::kernel_core::scheduler::{self, TaskId};
 use crate::kernel_core::syscall::linux::{self, Stdio};
 pub use address_space::{
     AddressSpace, AddressSpaceError, DEFAULT_USER_STACK_SIZE, DEFAULT_USER_STACK_TOP,
-    USER_VIRT_BASE, USER_VIRT_END,
+    USER_STACK_LIMIT, USER_STACK_LOWEST, USER_VIRT_BASE, USER_VIRT_END,
 };
 pub use family::{details, wait, wait_child, WaitError};
 pub use types::{ExitStatus, ProcessError, ProcessId, ProcessInfo, ProcessState};

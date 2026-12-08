@@ -11,7 +11,7 @@ use x86_64::{registers::control::Cr3, structures::paging::PageTableFlags};
 
 use crate::kernel_core::{
     memory::mem,
-    process::{USER_VIRT_BASE, USER_VIRT_END},
+    process::{AddressSpace, USER_VIRT_BASE, USER_VIRT_END},
 };
 
 use super::{EFAULT, EINVAL, ENAMETOOLONG};
@@ -89,6 +89,8 @@ fn check_range(addr: u64, len: u64, write: bool) -> SysResult<()> {
     while page < end {
         match mem::translate_in_space(root, page) {
             Some((_, flags)) if flags.contains(needed) => {}
+            // A buffer on a part of the stack the program has not touched yet.
+            None if AddressSpace::grow_stack(page) => {}
             _ => return Err(EFAULT),
         }
         page += 0x1000;

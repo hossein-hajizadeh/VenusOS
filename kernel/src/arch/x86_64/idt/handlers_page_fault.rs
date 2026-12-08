@@ -5,7 +5,7 @@ use x86_64::{
     structures::idt::{InterruptStackFrame, PageFaultErrorCode},
 };
 
-use crate::{arch::x86_64::idt::handlers, trace_error};
+use crate::{arch::x86_64::idt::handlers, kernel_core::process::AddressSpace, trace_error};
 
 /// Page fault handler with detailed analysis
 pub extern "x86-interrupt" fn pf(stack: InterruptStackFrame, code: PageFaultErrorCode) {
@@ -13,7 +13,11 @@ pub extern "x86-interrupt" fn pf(stack: InterruptStackFrame, code: PageFaultErro
     let error_code_bits = code.bits();
 
     // A user program touched memory it does not have: one line, and only that program ends.
+    // Unless it is the next page of its stack, which is mapped now (bit 0 clear: not present).
     if stack.code_segment & 0x3 == 0x3 {
+        if error_code_bits & 0x1 == 0 && AddressSpace::grow_stack(fault_addr.as_u64()) {
+            return;
+        }
         trace_error!(
             "[PAGE_FAULT] user {} at {:#x} (error code {:#x})",
             if error_code_bits & 0x10 != 0 {
