@@ -1,5 +1,7 @@
 /target
 /welcome_app/target
+/rust_apps/target
+/wasm_apps/target
 /iso_root
 *.iso
 *.img

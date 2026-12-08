@@ -42,6 +42,7 @@ const SYS_CLOSE: u64 = 3;
 const SYS_STAT: u64 = 4;
 const SYS_FSTAT: u64 = 5;
 const SYS_LSTAT: u64 = 6;
+const SYS_POLL: u64 = 7;
 const SYS_LSEEK: u64 = 8;
 const SYS_MMAP: u64 = 9;
 const SYS_MPROTECT: u64 = 10;
@@ -49,6 +50,7 @@ const SYS_MUNMAP: u64 = 11;
 const SYS_BRK: u64 = 12;
 const SYS_RT_SIGACTION: u64 = 13;
 const SYS_RT_SIGPROCMASK: u64 = 14;
+const SYS_SIGALTSTACK: u64 = 131;
 const SYS_IOCTL: u64 = 16;
 const SYS_READV: u64 = 19;
 const SYS_WRITEV: u64 = 20;
@@ -151,6 +153,7 @@ pub fn handle(number: u64, args: &[u64; 6]) -> i64 {
         SYS_DUP2 => files::dup2(a0, a1, false),
         SYS_DUP3 => files::dup2(a0, a1, true),
         SYS_LSEEK => files::lseek(a0, a1 as i64, a2),
+        SYS_POLL => poll(a0, a1),
         SYS_FCNTL => files::fcntl(a0, a1, a2),
         SYS_FSTAT => files::fstat(a0, a1),
         SYS_STAT | SYS_LSTAT => files::stat_at(AT_FDCWD, a0, a1, 0),
@@ -202,6 +205,7 @@ pub fn handle(number: u64, args: &[u64; 6]) -> i64 {
         SYS_FUTEX => system::futex(a0, a1, a2),
         SYS_RT_SIGACTION => system::rt_sigaction(a2),
         SYS_RT_SIGPROCMASK => system::rt_sigprocmask(a2),
+        SYS_SIGALTSTACK => system::sigaltstack(a1),
         SYS_KILL | SYS_TKILL => system::kill(a0, a1),
         SYS_TGKILL => system::kill(a1, a2),
         SYS_READLINK => system::readlink(a0),
@@ -276,6 +280,38 @@ fn writev(fd: u64, iov: u64, iovcnt: u64) -> SysResult<i64> {
 }
 
 /// `ioctl(fd, request, arg)`: only for the terminal (see `terminal.rs`); a file is not one.
+/// `poll(fds, count, timeout)`: which of these fds can be read or written now. Nothing here
+/// waits: an open fd is ready for whatever it asks (a read from the terminal then waits for a
+/// line), and one that is not open gets POLLNVAL. Rust's standard library calls this at
+/// start-up to check that fd 0, 1 and 2 are open.
+fn poll(fds: u64, count: u64) -> SysResult<i64> {
+    const POLLIN: u16 = 0x1;
+    const POLLOUT: u16 = 0x4;
+    const POLLNVAL: u16 = 0x20;
+    if count > 1024 {
+        return Err(EINVAL);
+    }
+    let mut ready = 0;
+    for index in 0..count {
+        // struct pollfd { int fd; short events; short revents; }
+        let entry = user::bytes_mut(fds + index * 8, 8)?;
+        let fd = i32::from_le_bytes([entry[0], entry[1], entry[2], entry[3]]);
+        let events = u16::from_le_bytes([entry[4], entry[5]]);
+        let revents = if fd < 0 {
+            0
+        } else if files::is_terminal(fd as u64).is_ok() {
+            events & (POLLIN | POLLOUT)
+        } else {
+            POLLNVAL
+        };
+        entry[6..8].copy_from_slice(&revents.to_le_bytes());
+        if revents != 0 {
+            ready += 1;
+        }
+    }
+    Ok(ready)
+}
+
 fn ioctl(fd: u64, request: u64, arg: u64) -> SysResult<i64> {
     if !files::is_terminal(fd)? {
         return Err(ENOTTY);

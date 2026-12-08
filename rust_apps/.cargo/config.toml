@@ -1,0 +1,5 @@
+# Ordinary Rust programs with the standard library, built for Linux with musl: VenusOS answers
+# the Linux system calls they make. musl programs are static (no shared libraries) and
+# position-independent, like the C programs.
+[build]
+target = "x86_64-unknown-linux-musl"

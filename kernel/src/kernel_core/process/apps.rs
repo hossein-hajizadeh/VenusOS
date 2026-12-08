@@ -151,6 +151,7 @@ fn find(name: &str, search_path: &str) -> Option<Result<&'static App, String>> {
             String::from(name),
             format!("{}.elf", name),
             format!("{}.sh", name),
+            format!("{}.wasm", name),
         ] {
             let path = fs::join(&dir, &file);
             if matches!(fs::stat(&path), Ok(stat) if stat.kind == fs::Kind::File) {
@@ -185,6 +186,15 @@ pub fn load(
         }
     };
     fs::read_file(&path).map(Cow::Owned).map_err(AppError::File)
+}
+
+/// The path of the file `load` reads for `name_or_path`; None for a program in memory or an
+/// unknown name.
+pub fn path_of(name_or_path: &str, cwd: &str, search_path: &str) -> Option<String> {
+    if name_or_path.contains('/') {
+        return Some(fs::join(cwd, name_or_path));
+    }
+    find(name_or_path, search_path)?.err()
 }
 
 /// Copy a program onto the disk into /apps, from a path (usually on a CD) or from a name found

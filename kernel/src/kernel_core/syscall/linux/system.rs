@@ -115,6 +115,19 @@ pub fn rt_sigprocmask(old_set: u64) -> SysResult<i64> {
     Ok(0)
 }
 
+/// `sigaltstack(new, old)`: a separate stack for signal handlers (Rust's standard library
+/// sets one up to report stack overflows). Accepted; the old one is "none" (SS_DISABLE).
+pub fn sigaltstack(old_stack: u64) -> SysResult<i64> {
+    const SS_DISABLE: u32 = 2;
+    if old_stack != 0 {
+        // stack_t { void *ss_sp; int ss_flags; size_t ss_size; }
+        let stack = user::bytes_mut(old_stack, 24)?;
+        stack.fill(0);
+        stack[8..12].copy_from_slice(&SS_DISABLE.to_le_bytes());
+    }
+    Ok(0)
+}
+
 /// `kill`, `tkill` and `tgkill`: send a signal. A program can only signal itself, and a signal
 /// ends it, as most signals do by default on Linux: the exit code is 128 + the signal number
 /// (`abort()` sends SIGABRT, 6, so 134). Signal 0 only asks whether the process exists.

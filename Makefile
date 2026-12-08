@@ -31,6 +31,13 @@ CPP_APPS     = cpp_hello
 CXX         ?= g++
 CPP_APP_FLAGS = -static-pie -O2 -Wall -s
 CPP_APP_ELFS = $(patsubst %,$(BUILD_DIR)/c_apps/%,$(CPP_APPS))
+# Rust programs with the standard library (rust_apps/src/bin/<name>.rs), built for Linux with
+# musl like the C programs (static and position-independent), and put on the apps CD.
+RUST_APPS    = rs_hello wasm
+RUST_APPS_DIR = rust_apps/target/x86_64-unknown-linux-musl/release
+# WebAssembly programs (wasm_apps/src/bin/<name>.rs), built for wasm32-wasip1; `wasm` runs them.
+WASM_APPS    = wasm_hello wasm_files
+WASM_APPS_DIR = wasm_apps/target/wasm32-wasip1/release
 
 BOOT_SRCS    = kernel/src/boot/multiboot2_header.S \
                kernel/src/boot/long_mode.S
@@ -97,10 +104,12 @@ run: iso $(DISK_IMG)
 	qemu-system-x86_64 -cdrom VenusOS.iso -drive format=raw,file=$(DISK_IMG),if=ide -serial stdio -m 512M
 
 # A second CD with only programs in /apps; inside VenusOS it shows up as /media/cdrom1.
-apps-iso: build $(C_APP_ELFS) $(CPP_APP_ELFS)
+apps-iso: build $(C_APP_ELFS) $(CPP_APP_ELFS) rust-apps wasm-apps
 	rm -rf apps_root && mkdir -p apps_root/apps
 	for app in $(APPS_CD_APPS); do cp welcome_app/target/$(TARGET_TRIPLE)/release/$$app apps_root/apps/$$app.elf; done
 	for app in $(C_APPS) $(CPP_APPS); do cp $(BUILD_DIR)/c_apps/$$app apps_root/apps/$$app.elf; done
+	for app in $(RUST_APPS); do cp $(RUST_APPS_DIR)/$$app apps_root/apps/$$app.elf; done
+	for app in $(WASM_APPS); do cp $(WASM_APPS_DIR)/$$app.wasm apps_root/apps/$$app.wasm; done
 	xorriso -as mkisofs -R -V VENUS_APPS -o apps.iso apps_root
 
 # Boot with the apps CD in a second drive (IDE 0:1)
@@ -150,10 +159,18 @@ $(BUILD_DIR)/c_apps/%: c_apps/%.cpp
 
 c-apps: $(C_APP_ELFS) $(CPP_APP_ELFS)
 
+rust-apps:
+	cd rust_apps && cargo build --release
+
+wasm-apps:
+	cd wasm_apps && cargo build --release
+
 $(WELCOME_APP_ELF): $(wildcard welcome_app/src/*.rs welcome_app/src/*/*.rs)
 	cd welcome_app && cargo build --release
 
 clean:
 	cargo clean
 	cargo clean --manifest-path welcome_app/Cargo.toml
+	cargo clean --manifest-path rust_apps/Cargo.toml
+	cargo clean --manifest-path wasm_apps/Cargo.toml
 	rm -rf iso_root VenusOS.iso apps_root apps.iso

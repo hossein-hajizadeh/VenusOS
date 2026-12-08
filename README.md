@@ -63,6 +63,7 @@ The name is a tribute to my wife, Venus.
   started by their name alone, looked up in a search path (`path`), with arguments (`fib 20`);
   environment variables (`set`, `$NAME`) that programs get as their environment, and scripts
   (text files of commands, with `$1`...), with `/etc/profile` run at start-up like AUTOEXEC.BAT
+- User programs in Rust (with or without the standard library), C, C++ and WebAssembly (WASI)
 - A runtime test framework that runs test suites inside the kernel (`utest`)
 - A trace/log system with levels and filters, printed to serial and console
 
@@ -92,6 +93,10 @@ kernel/
 welcome_app/          user-space programs: `welcome` (embedded in the kernel), `src/bin/hello.rs`
                       (a GRUB module) and `src/bin/fib.rs` (a file in /apps on the CD)
 c_apps/               C programs (musl libc) and C++ programs (g++, glibc), on the apps CD
+rust_apps/            Rust programs with the standard library (Linux/musl), on the apps CD;
+                      `wasm`, the WebAssembly runner, is one of them
+wasm_apps/            Rust programs built for WebAssembly (wasm32-wasip1), on the apps CD
+cd_files/             files copied onto the CD as they are (/etc/profile, sample scripts)
 ```
 
 ## Building
@@ -291,6 +296,39 @@ folder, `dup2` and `uname`), `c_clock` (the date, `sleep` and `usleep`), `c_bigf
 game: raw keyboard and cursor movement) and `c_keys` (shows what each key sends, then counts
 lines until Ctrl+D), `c_menu` (starts the other programs and waits for them); and in C++, `cpp_hello`
 (`std::cout`, `std::string`, `std::vector`, a class and `std::getline`).
+
+## Rust programs with the standard library
+
+The Rust programs in `welcome_app/` are `no_std`: they talk to the kernel through its own
+`int 0x80` calls and have no heap. The ones in `rust_apps/` are ordinary Rust programs with the
+whole standard library (`Vec`, `HashMap`, `String`, `println!`, `std::fs`, `std::env`), built
+for `x86_64-unknown-linux-musl`: static and position-independent like the C programs, and
+running on the same Linux system calls. `rs_hello` shows them.
+
+```sh
+rustup target add x86_64-unknown-linux-musl
+make apps-iso
+```
+
+## WebAssembly
+
+`wasm` (`rust_apps/src/bin/wasm.rs`) runs WebAssembly programs with
+[wasmi](https://github.com/wasmi-labs/wasmi), an interpreter written in Rust, and
+[WASI](https://wasi.dev/) preview 1 from `wasmi_wasi`. The interpreter is an ordinary user
+program, so the kernel only had to answer the Linux calls it makes. A WASI program gets its
+arguments, the environment, the terminal and the whole file tree (`/`):
+
+```
+wasm_hello one two                    # a .wasm file in the search path runs by its name
+wasm /media/cdrom1/apps/wasm_hello.wasm one two
+wasm_files                            # writes, reads, appends to and deletes a file
+wasm /media/cdrom/apps/add.wat add 2 3          # a module in text form: call one function
+wasm /media/cdrom/apps/add.wat factorial 20
+```
+
+The programs in `wasm_apps/` are Rust built for `wasm32-wasip1`
+(`rustup target add wasm32-wasip1`); C built with wasi-sdk works the same way. Being an
+interpreter, it is slower than a native program, and there are no threads or sockets.
 
 ## Running on real hardware
 

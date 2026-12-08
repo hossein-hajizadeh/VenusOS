@@ -1,0 +1,15 @@
+[package]
+name = "rust_apps"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+# The WebAssembly interpreter for the `wasm` program, and WASI (preview 1) for it.
+wasmi = "2.0.5"
+wasmi_wasi = "2.0.5"
+
+[workspace]
+
+[profile.release]
+opt-level = "s"
+strip = true
