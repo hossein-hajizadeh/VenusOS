@@ -67,8 +67,6 @@ pub fn time(at: u64) -> SysResult<i64> {
     Ok(seconds as i64)
 }
 
-/// `nanosleep(length, remaining)`: what `sleep` and `usleep` call. Nothing interrupts a sleep
-/// here, so `remaining` is never needed.
 /// `times(buffer)`: the clock ticks (100 a second) since boot, which programs subtract to time
 /// something. VenusOS does not count the CPU time of each process, so the `struct tms` it fills
 /// is all 0.
@@ -86,6 +84,8 @@ pub fn getrusage(usage: u64) -> SysResult<i64> {
     Ok(0)
 }
 
+/// `nanosleep(length, remaining)`: what `sleep` and `usleep` call. Nothing interrupts a sleep
+/// here, so `remaining` is never needed.
 pub fn nanosleep(length: u64) -> SysResult<i64> {
     sleep_for(read_timespec(length)?);
     Ok(0)
@@ -106,7 +106,7 @@ pub fn clock_nanosleep(clock: u64, flags: u64, time: u64) -> SysResult<i64> {
 /// Sleep at least `length`. The scheduler wakes a task on a tick, so the count is rounded up and
 /// one tick added: the first tick may come at once.
 fn sleep_for(length: Duration) {
-    let ticks = length.as_nanos().div_ceil(NANOS_PER_TICK) as u64;
+    let ticks = ticks_for(length);
     if ticks == 0 {
         scheduler::yield_now();
     } else {
@@ -114,15 +114,32 @@ fn sleep_for(length: Duration) {
     }
 }
 
+/// How many timer ticks `length` is, rounded up.
+pub(super) fn ticks_for(length: Duration) -> u64 {
+    length.as_nanos().div_ceil(NANOS_PER_TICK) as u64
+}
+
 /// Read a `struct timespec { long tv_sec; long tv_nsec; }`.
-fn read_timespec(addr: u64) -> SysResult<Duration> {
+pub(super) fn read_timespec(addr: u64) -> SysResult<Duration> {
+    read_pair(addr, 1)
+}
+
+/// Read a `struct timeval { long tv_sec; long tv_usec; }`.
+pub(super) fn read_timeval(addr: u64) -> SysResult<Duration> {
+    read_pair(addr, 1000)
+}
+
+/// Read a time written as two 8-byte numbers: seconds, then the rest in units of
+/// `nanos_per_unit` nanoseconds (as `write_pair` writes it).
+fn read_pair(addr: u64, nanos_per_unit: u32) -> SysResult<Duration> {
     let bytes = user::bytes(addr, 16)?;
     let seconds = i64::from_le_bytes(bytes[..8].try_into().unwrap_or_default());
-    let nanos = i64::from_le_bytes(bytes[8..].try_into().unwrap_or_default());
-    if seconds < 0 || !(0..1_000_000_000).contains(&nanos) {
+    let units = i64::from_le_bytes(bytes[8..].try_into().unwrap_or_default());
+    let units_per_second = (1_000_000_000 / nanos_per_unit) as i64;
+    if seconds < 0 || !(0..units_per_second).contains(&units) {
         return Err(EINVAL);
     }
-    Ok(Duration::new(seconds as u64, nanos as u32))
+    Ok(Duration::new(seconds as u64, units as u32 * nanos_per_unit))
 }
 
 /// Write a time as two 8-byte numbers: seconds, then the rest in units of `nanos_per_unit`

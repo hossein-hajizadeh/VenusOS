@@ -12,9 +12,10 @@
 //!
 //! An open folder is a list of names, which `getdents64` hands out (`readdir` in C).
 //!
-//! A descriptor can also be one end of a pipe (`kernel_core::pipe`). The shell starts a
-//! program with a file or a pipe as its fd 0, 1 or 2 instead of the terminal (`>`, `<`, `|`,
-//! see `prepare_stdio`); the program does not notice, it reads and writes as always.
+//! A descriptor can also be one end of a pipe (`kernel_core::pipe`), made by `pipe` or given
+//! by the shell. The shell starts a program with a file or a pipe as its fd 0, 1 or 2 instead
+//! of the terminal (`>`, `<`, `|`, see `prepare_stdio`); the program does not notice, it reads
+//! and writes as always.
 //!
 //! Paths are the one tree of `fs` (the disk at `/`, the CDs at `/media/cdromN`, `/dev`,
 //! `/proc`, `/tmp`). A path without a leading `/` starts at the process's current folder, which
@@ -86,6 +87,8 @@ enum Target {
 #[derive(Clone)]
 pub enum Stdio {
     Terminal,
+    /// Not open: the program starts without this fd.
+    Closed,
     /// A file, opened with these `open` flags (`Stdio::read_file`, `Stdio::append_file`).
     File(String, u64),
     PipeRead(PipeId),
@@ -170,6 +173,7 @@ pub fn prepare_stdio(pid: u16, cwd: &str, stdio: [Stdio; 3]) -> SysResult<()> {
     for (fd, what) in stdio.into_iter().enumerate() {
         let target = match what {
             Stdio::Terminal => Target::Terminal,
+            Stdio::Closed => continue,
             Stdio::PipeRead(id) => Target::PipeRead(id),
             Stdio::PipeWrite(id) => Target::PipeWrite(id),
             Stdio::File(path, flags) => {
@@ -199,20 +203,32 @@ fn release_table(mut table: ProcessFiles) {
     }
 }
 
-/// The current process's fd 0, 1 and 2, for a program it starts: it gets the same terminal,
-/// files and pipes. A closed one becomes the terminal.
-pub fn inherited_stdio() -> [Stdio; 3] {
-    let targets = with_table(|table| [table.fds[0], table.fds[1], table.fds[2]]);
-    targets.map(|target| match target {
-        None | Some(Target::Terminal) => Stdio::Terminal,
-        Some(Target::PipeRead(id)) => Stdio::PipeRead(id),
-        Some(Target::PipeWrite(id)) => Stdio::PipeWrite(id),
-        Some(Target::File(slot)) => with_table(|table| {
-            table.files[slot]
-                .as_ref()
-                .map(|file| Stdio::File(file.path.clone(), file.flags))
-                .unwrap_or(Stdio::Terminal)
-        }),
+/// What a program the current process starts gets as its fd 0, 1 and 2: `fds[i]` is the
+/// caller's fd that becomes the program's fd i, or `None` for none (it starts closed). The
+/// program gets the same terminal and pipes. A file is opened again by its path, so it does
+/// not share the caller's position in it (with O_APPEND both add to the end anyway).
+/// `[Some(0), Some(1), Some(2)]` passes on the caller's own.
+pub fn stdio_of(fds: [Option<u64>; 3]) -> SysResult<[Stdio; 3]> {
+    with_table(|table| {
+        let mut out = [Stdio::Closed, Stdio::Closed, Stdio::Closed];
+        for (stdio, fd) in out.iter_mut().zip(fds) {
+            let Some(fd) = fd else {
+                continue;
+            };
+            *stdio = match table.fds.get(fd as usize).copied().flatten() {
+                // The caller's own fd 0, 1 or 2, closed: it stays closed.
+                None if fd < 3 => Stdio::Closed,
+                None => return Err(EBADF),
+                Some(Target::Terminal) => Stdio::Terminal,
+                Some(Target::PipeRead(id)) => Stdio::PipeRead(id),
+                Some(Target::PipeWrite(id)) => Stdio::PipeWrite(id),
+                Some(Target::File(slot)) => {
+                    let file = table.files[slot].as_ref().ok_or(EBADF)?;
+                    Stdio::File(file.path.clone(), file.flags)
+                }
+            };
+        }
+        Ok(out)
     })
 }
 
@@ -415,6 +431,88 @@ fn point_at(table: &mut ProcessFiles, fd: usize, target: Target) {
         Target::PipeWrite(id) => pipe::open(id, true),
     }
     table.fds[fd] = Some(target);
+}
+
+// PIPES
+
+/// `pipe(fds)` and `pipe2(fds, flags)`: a new pipe, read through `fds[0]` and written through
+/// `fds[1]` (the two lowest free fds). A program uses one to talk to a program it starts
+/// (`posix_spawn` with a `dup2` file action), or to itself.
+///
+/// Of the flags only O_CLOEXEC is taken, and it changes nothing: there is no `exec`, and a
+/// program started here gets no fds but 0, 1 and 2. O_NONBLOCK is not supported (EINVAL): a
+/// program can ask `poll` or `select` first whether a read or write would wait.
+pub fn pipe(fds: u64, flags: u64) -> SysResult<i64> {
+    const O_CLOEXEC: u64 = 0o2000000;
+    if flags & !O_CLOEXEC != 0 {
+        return Err(EINVAL);
+    }
+    // Checked first, so a bad address does not leave two fds open.
+    let out = user::bytes_mut(fds, 8)?;
+    let (read_fd, write_fd) = with_table(|table| {
+        let free: Vec<usize> = (0..table.fds.len())
+            .filter(|&fd| table.fds[fd].is_none())
+            .take(2)
+            .collect();
+        let [read_fd, write_fd] = free[..] else {
+            return Err(EMFILE);
+        };
+        let id = pipe::create(pipe::PIPE_CAPACITY);
+        point_at(table, read_fd, Target::PipeRead(id));
+        point_at(table, write_fd, Target::PipeWrite(id));
+        Ok((read_fd as i32, write_fd as i32))
+    })?;
+    out[..4].copy_from_slice(&read_fd.to_le_bytes());
+    out[4..].copy_from_slice(&write_fd.to_le_bytes());
+    Ok(0)
+}
+
+/// What an fd can do now without waiting (`poll`, `select`).
+#[derive(Default)]
+pub struct Readiness {
+    /// A `read` would not wait: there is data, or the end.
+    pub read: bool,
+    /// A `write` would not wait: there is room, or it would fail at once.
+    pub write: bool,
+    /// The pipe's writers are all gone: what is left is the last there will be.
+    pub hung_up: bool,
+    /// The pipe's readers are all gone: a write fails.
+    pub broken: bool,
+}
+
+/// How `fd` stands now: see `ready.rs` for what counts as ready.
+pub fn readiness(fd: u64) -> SysResult<Readiness> {
+    let now = match target(fd)? {
+        Target::Terminal => Readiness {
+            read: terminal::has_input(),
+            write: true,
+            ..Readiness::default()
+        },
+        Target::File(_) => Readiness {
+            read: true,
+            write: true,
+            ..Readiness::default()
+        },
+        Target::PipeRead(id) => {
+            let (data, writer) =
+                pipe::readiness(id).map_or((false, false), |pipe| (pipe.has_data, pipe.has_writer));
+            Readiness {
+                read: data || !writer,
+                hung_up: !writer,
+                ..Readiness::default()
+            }
+        }
+        Target::PipeWrite(id) => {
+            let (room, reader) =
+                pipe::readiness(id).map_or((false, false), |pipe| (pipe.has_room, pipe.has_reader));
+            Readiness {
+                write: room || !reader,
+                broken: !reader,
+                ..Readiness::default()
+            }
+        }
+    };
+    Ok(now)
 }
 
 // READ AND WRITE

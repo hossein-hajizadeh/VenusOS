@@ -298,6 +298,11 @@ What a C program gets:
   `utimensat`, `umask` and their kin succeed without changing anything (programs that copy or
   unpack files stop if they fail); `sync` has nothing to wait for. `statfs` gives a disk's
   size and free space.
+- **Pipes and waiting**: `pipe`/`pipe2` make a pipe (64 KiB, as on Linux) for a program to talk
+  to one it starts, or to itself. `poll`, `ppoll`, `select` and `pselect6` wait until an fd can
+  be read or written, or until the time is up: the terminal once a key is typed, a pipe once it
+  has data or room (or its other end is gone: POLLHUP, POLLERR), a file at once. `select` with
+  no fds sleeps for less than a second, an old way to pause. `O_NONBLOCK` is not supported.
 - **Folders**: `opendir`/`readdir` (`getdents64`), `mkdir`, `rmdir`, and a current folder per
   process (`chdir`, `getcwd`) that relative paths start from; it starts as the shell's current
   folder. VenusFS has no folder entries (a
@@ -326,12 +331,15 @@ log, so it is easy to see what a program is missing. There is no `fork`/`exec`, 
 signals and no dynamic linking: the program has to be static.
 
 **Starting other programs.** Instead of `fork` and `execve`, VenusOS has one call that starts a
-program (`syscall(1000, path, argv, envp)`, `kernel_core/syscall/linux/spawn.rs`), and
-`c_apps/venus/spawn.c`, linked into every C program, builds the standard `posix_spawn` and
-`posix_spawnp` (which searches `PATH`) on it. `waitpid`/`wait` are the Linux `wait4` and work as
-usual (`WIFEXITED`, `WEXITSTATUS`). The child starts in the caller's current folder with the
-terminal as fd 0, 1 and 2; the file actions and attributes of `posix_spawn` are ignored.
-`c_menu` uses it: a menu of the programs in `PATH` that starts the one picked and waits for it.
+program (`syscall(1000, path, argv, envp, fds)`, `kernel_core/syscall/linux/spawn.rs`), and
+`c_apps/venus/spawn.c` builds the standard `posix_spawn` and `posix_spawnp` (which searches
+`PATH`) on it. It is linked into every C program, and is in tcc's `libc.a` in place of musl's.
+`waitpid`/`wait` are the Linux `wait4` and work as usual (`WIFEXITED`, `WEXITSTATUS`). The
+child starts in the caller's current folder with the caller's fd 0, 1 and 2, or with what the
+file actions make of them: `dup2`, `close` and `open` (so a child can read from or write to a
+pipe or a file), and `chdir`. No other fd is passed on, and the attributes (signals, process
+groups) are ignored. `c_menu` uses it: a menu of the programs in `PATH` that starts the one
+picked and waits for it.
 
 The SSE and x87 registers that C code uses for `double` and friends are saved and restored for
 each user task on a task switch (`fxsave`/`fxrstor`, `arch/x86_64/fpu.rs`); the kernel itself is
@@ -356,6 +364,8 @@ venus:/> tcc /media/cdrom/examples/hello.c -o /tmp/hello
 venus:/> /tmp/hello Venus
 venus:/> tcc /media/cdrom/examples/sysinfo.c -o /tmp/sysinfo
 venus:/> /tmp/sysinfo                 # memory, disks, CPUs, as a C program sees them
+venus:/> tcc /media/cdrom/examples/pipes.c -o /tmp/pipes
+venus:/> /tmp/pipes                   # pipes, select, and a child with its input and output redirected
 ```
 
 With `kibi` for editing, that is a whole C workflow on VenusOS. TCC is itself a static musl

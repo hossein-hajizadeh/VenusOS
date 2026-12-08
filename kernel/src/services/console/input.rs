@@ -120,6 +120,13 @@ pub fn read_key() -> Option<u16> {
     input_dequeue()
 }
 
+/// True if a key was typed and not read yet. Nothing is taken from the queue.
+pub fn has_input() -> bool {
+    let mut waiting = false;
+    with_input_queue(|head, tail, _| waiting = *head != *tail);
+    waiting
+}
+
 /// Throw away the keys typed but not read yet.
 pub fn discard_input() {
     while input_dequeue().is_some() {}

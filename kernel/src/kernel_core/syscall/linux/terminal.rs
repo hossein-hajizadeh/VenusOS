@@ -182,6 +182,13 @@ pub fn read(out: &mut [u8]) -> usize {
     }
 }
 
+/// True if a `read` has something to start on: the rest of a line or key sequence, or a key
+/// typed and not read yet (`poll`, `select`). In canonical mode the read then waits for the rest
+/// of the line: the line is edited while `read` runs, so before that a key is all there is.
+pub fn has_input() -> bool {
+    with_terminal(|terminal| !terminal.pending.is_empty()) || console::has_input()
+}
+
 /// Canonical mode: one line, with its `\n`. If `out` is shorter than the line, the rest comes
 /// with the next read. Ctrl+C ends the program, as on Linux (exit code 130 = 128 + SIGINT).
 fn read_line(out: &mut [u8], settings: &Settings) -> usize {

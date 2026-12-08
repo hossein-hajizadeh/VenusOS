@@ -60,6 +60,7 @@ TCC_REPO     = https://repo.or.cz/tinycc.git
 TCC_COMMIT   = 79ba9908
 TCC_SRC      = $(BUILD_DIR)/tinycc
 TCC_ROOT     = $(BUILD_DIR)/tcc_root
+TCC_LIBC     = $(TCC_ROOT)/tcc/musl/lib/libc.a
 MUSL_LIB    ?= /usr/lib/x86_64-linux-musl
 MUSL_INCLUDE ?= /usr/include/x86_64-linux-musl
 
@@ -104,7 +105,7 @@ $(KERNEL_ELF): $(KERNEL_LIB) $(BOOT_OBJS) $(ENTRY_OBJS) $(LINKER_SCRIPT)
 	$(OBJCOPY) --strip-unneeded $(KERNEL_ELF)
 	$(OBJCOPY) --add-gnu-debuglink=$(KERNEL_DEBUG) $(KERNEL_ELF)
 
-iso: build $(KERNEL_ELF) $(TCC_ROOT)/apps/tcc.elf rust-apps
+iso: build $(KERNEL_ELF) $(TCC_ROOT)/apps/tcc.elf $(TCC_LIBC) rust-apps
 	rm -rf iso_root
 	mkdir -p iso_root/boot/grub
 	cp $(KERNEL_ELF) iso_root/boot/kernel.elf
@@ -202,8 +203,16 @@ $(TCC_ROOT)/apps/tcc.elf:
 	cp -r $(TCC_SRC)/include $(TCC_ROOT)/tcc/include
 	cp $(TCC_SRC)/libtcc1.a $(TCC_ROOT)/tcc/
 	cp -r $(MUSL_INCLUDE) $(TCC_ROOT)/tcc/musl/include
-	cp $(MUSL_LIB)/crt1.o $(MUSL_LIB)/crti.o $(MUSL_LIB)/crtn.o $(MUSL_LIB)/libc.a $(TCC_ROOT)/tcc/musl/lib/
+	cp $(MUSL_LIB)/crt1.o $(MUSL_LIB)/crti.o $(MUSL_LIB)/crtn.o $(TCC_ROOT)/tcc/musl/lib/
 	cp $(TCC_SRC)/tcc $@
+
+# musl's libc.a for tcc, with posix_spawn and posix_spawnp from c_apps/venus/spawn.c in place of
+# musl's, so a program compiled on VenusOS can start others too.
+$(TCC_LIBC): $(TCC_ROOT)/apps/tcc.elf c_apps/venus/spawn.c
+	$(MUSL_CC) -O2 -Wall -fPIE -c c_apps/venus/spawn.c -o $(BUILD_DIR)/venus_spawn.o
+	cp $(MUSL_LIB)/libc.a $@
+	ar d $@ posix_spawn.lo posix_spawnp.lo
+	ar rs $@ $(BUILD_DIR)/venus_spawn.o
 
 rust-apps:
 	cd rust_apps && cargo build --release

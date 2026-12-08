@@ -5,13 +5,18 @@
 //! `execve` and a pipe. VenusOS has one call that does it all instead:
 //!
 //! ```text
-//! pid = syscall(1000, path, argv, envp)    start `path` with these arguments and environment
+//! pid = syscall(1000, path, argv, envp, fds)    start `path` with these arguments and environment
 //! ```
 //!
-//! The new program starts in the caller's current folder, with the caller's fd 0, 1 and 2
-//! (the terminal, or the files and pipes the shell gave it), and runs at the same time as the
-//! caller. `c_apps/venus/spawn.c` builds the standard
-//! `posix_spawn` and `posix_spawnp` on it, so ordinary C code works unchanged.
+//! The new program starts in the caller's current folder and runs at the same time as the
+//! caller. `fds` is an array of three ints: the caller's fds that become the new program's fd
+//! 0, 1 and 2, -1 for one that starts closed. With `fds` NULL it gets the caller's own fd 0, 1
+//! and 2 (the terminal, or the files and pipes the shell gave it). No other fd is passed on.
+//!
+//! `c_apps/venus/spawn.c` builds the standard `posix_spawn` and `posix_spawnp` on it, so
+//! ordinary C code works unchanged. It works through the file actions (`dup2`, `close`, `open`)
+//! itself and passes the result here as `fds`: a program can start another with a pipe as its
+//! input or output.
 //!
 //! `wait4` (C's `wait` and `waitpid`) waits for a child to end and gives its exit status. The
 //! status word is the one Linux uses for a normal exit: the code in bits 8-15, so the C macros
@@ -36,8 +41,8 @@ const WNOHANG: u64 = 1;
 /// The most arguments or environment strings one call takes.
 const MAX_STRINGS: usize = 256;
 
-/// `spawn(path, argv, envp)`: start a program; returns its process id.
-pub fn spawn(path: u64, argv: u64, envp: u64) -> SysResult<i64> {
+/// `spawn(path, argv, envp, fds)`: start a program; returns its process id.
+pub fn spawn(path: u64, argv: u64, envp: u64, fds: u64) -> SysResult<i64> {
     let path = files::path_at(AT_FDCWD, user::path(path)?)?;
     let args = strings(argv)?;
     let env = strings(envp)?;
@@ -49,7 +54,7 @@ pub fn spawn(path: u64, argv: u64, envp: u64) -> SysResult<i64> {
         arg_refs.push(fs::file_name(&path));
     }
     let env_refs: Vec<&str> = env.iter().map(String::as_str).collect();
-    let stdio = Some(files::inherited_stdio());
+    let stdio = Some(files::stdio_of(stdio_fds(fds)?)?);
     let (handle, _task) = process::spawn_user_process_with_stdio(
         &image, &arg_refs, &env_refs, &cwd, stdio,
     )
@@ -82,6 +87,21 @@ pub fn wait4(pid: u64, status: u64, options: u64) -> SysResult<i64> {
         user::bytes_mut(status, 4)?.copy_from_slice(&word.to_le_bytes());
     }
     Ok(child as i64)
+}
+
+/// The caller's fds for the new program's fd 0, 1 and 2: the `int[3]` at `fds`, or 0, 1 and 2
+/// if it is NULL. A negative one means closed.
+fn stdio_fds(fds: u64) -> SysResult<[Option<u64>; 3]> {
+    if fds == 0 {
+        return Ok([Some(0), Some(1), Some(2)]);
+    }
+    let raw = user::bytes(fds, 12)?;
+    let mut out = [None; 3];
+    for (slot, bytes) in out.iter_mut().zip(raw.chunks_exact(4)) {
+        let fd = i32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]);
+        *slot = (fd >= 0).then_some(fd as u64);
+    }
+    Ok(out)
 }
 
 /// A NULL-terminated array of C strings in the program's memory (argv, envp). A NULL array is

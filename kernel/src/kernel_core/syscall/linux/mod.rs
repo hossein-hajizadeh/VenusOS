@@ -8,7 +8,8 @@
 //!
 //! Results follow the Linux rule: a value of 0 or more is success, `-errno` is an error.
 //!
-//! - `files.rs`: file descriptors, files, folders and the current folder
+//! - `files.rs`: file descriptors, files, pipes, folders and the current folder
+//! - `ready.rs`: waiting until fds can be read or written (poll, select)
 //! - `terminal.rs`: the keyboard and the screen, canonical and raw mode (termios)
 //! - `memory.rs`: memory for malloc (brk, mmap, munmap) and page protection (mprotect)
 //! - `spawn.rs`: starting another program and waiting for it
@@ -18,6 +19,7 @@
 
 mod files;
 mod memory;
+mod ready;
 mod spawn;
 mod system;
 mod terminal;
@@ -59,6 +61,11 @@ const SYS_PWRITE64: u64 = 18;
 const SYS_PREADV: u64 = 295;
 const SYS_PWRITEV: u64 = 296;
 const SYS_ACCESS: u64 = 21;
+const SYS_PIPE: u64 = 22;
+const SYS_SELECT: u64 = 23;
+const SYS_PSELECT6: u64 = 270;
+const SYS_PPOLL: u64 = 271;
+const SYS_PIPE2: u64 = 293;
 const SYS_SCHED_YIELD: u64 = 24;
 const SYS_MREMAP: u64 = 25;
 const SYS_MADVISE: u64 = 28;
@@ -188,7 +195,12 @@ pub fn handle(number: u64, args: &[u64; 6]) -> i64 {
         SYS_DUP2 => files::dup2(a0, a1, false),
         SYS_DUP3 => files::dup2(a0, a1, true),
         SYS_LSEEK => files::lseek(a0, a1 as i64, a2),
-        SYS_POLL => poll(a0, a1),
+        SYS_PIPE => files::pipe(a0, 0),
+        SYS_PIPE2 => files::pipe(a0, a1),
+        SYS_POLL => ready::poll(a0, a1, a2),
+        SYS_PPOLL => ready::ppoll(a0, a1, a2),
+        SYS_SELECT => ready::select(a0, a1, a2, a3, a4),
+        SYS_PSELECT6 => ready::pselect6(a0, a1, a2, a3, a4),
         SYS_FCNTL => files::fcntl(a0, a1, a2),
         SYS_FSTAT => files::fstat(a0, a1),
         SYS_STAT | SYS_LSTAT => files::stat_at(AT_FDCWD, a0, a1, 0),
@@ -223,7 +235,7 @@ pub fn handle(number: u64, args: &[u64; 6]) -> i64 {
         SYS_GETUID | SYS_GETGID | SYS_GETEUID | SYS_GETEGID => Ok(0),
         SYS_ARCH_PRCTL => arch_prctl(a0, a1),
         SYS_EXIT | SYS_EXIT_GROUP => exit(a0),
-        spawn::SYS_VENUS_SPAWN => spawn::spawn(a0, a1, a2),
+        spawn::SYS_VENUS_SPAWN => spawn::spawn(a0, a1, a2, a3),
         SYS_WAIT4 => spawn::wait4(a0, a1, a2),
         SYS_CLOCK_GETTIME => time::clock_gettime(a0, a1),
         SYS_CLOCK_GETRES => time::clock_getres(a1),
@@ -383,7 +395,6 @@ fn gathered(iov: u64, iovcnt: u64) -> SysResult<alloc::vec::Vec<u8>> {
     Ok(data)
 }
 
-/// `ioctl(fd, request, arg)`: only for the terminal (see `terminal.rs`); a file is not one.
 /// `fsync(fd)` and `fdatasync(fd)`: make sure what was written is on the disk. It already is:
 /// a write goes to the disk before the call returns (see `files`), so there is nothing to wait
 /// for. Editors call this after saving.
@@ -392,38 +403,7 @@ fn fsync(fd: u64) -> SysResult<i64> {
     Ok(0)
 }
 
-/// `poll(fds, count, timeout)`: which of these fds can be read or written now. Nothing here
-/// waits: an open fd is ready for whatever it asks (a read from the terminal then waits for a
-/// line), and one that is not open gets POLLNVAL. Rust's standard library calls this at
-/// start-up to check that fd 0, 1 and 2 are open.
-fn poll(fds: u64, count: u64) -> SysResult<i64> {
-    const POLLIN: u16 = 0x1;
-    const POLLOUT: u16 = 0x4;
-    const POLLNVAL: u16 = 0x20;
-    if count > 1024 {
-        return Err(EINVAL);
-    }
-    let mut ready = 0;
-    for index in 0..count {
-        // struct pollfd { int fd; short events; short revents; }
-        let entry = user::bytes_mut(fds + index * 8, 8)?;
-        let fd = i32::from_le_bytes([entry[0], entry[1], entry[2], entry[3]]);
-        let events = u16::from_le_bytes([entry[4], entry[5]]);
-        let revents = if fd < 0 {
-            0
-        } else if files::is_terminal(fd as u64).is_ok() {
-            events & (POLLIN | POLLOUT)
-        } else {
-            POLLNVAL
-        };
-        entry[6..8].copy_from_slice(&revents.to_le_bytes());
-        if revents != 0 {
-            ready += 1;
-        }
-    }
-    Ok(ready)
-}
-
+/// `ioctl(fd, request, arg)`: only for the terminal (see `terminal.rs`); a file is not one.
 fn ioctl(fd: u64, request: u64, arg: u64) -> SysResult<i64> {
     if !files::is_terminal(fd)? {
         return Err(ENOTTY);

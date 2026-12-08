@@ -135,3 +135,25 @@ pub fn write(id: PipeId, data: &[u8]) -> Result<(), BrokenPipe> {
     }
     Ok(())
 }
+
+/// What a pipe can do now without waiting, for `poll` and `select`.
+pub struct Readiness {
+    /// Holds bytes to read.
+    pub has_data: bool,
+    /// Has room for at least one more byte.
+    pub has_room: bool,
+    /// Someone may still write: an empty pipe with no writer is at its end.
+    pub has_writer: bool,
+    /// Someone still reads: writing to a pipe with no reader fails.
+    pub has_reader: bool,
+}
+
+/// How pipe `id` stands now; `None` if it is gone.
+pub fn readiness(id: PipeId) -> Option<Readiness> {
+    with_pipe(id, |pipe| Readiness {
+        has_data: !pipe.data.is_empty(),
+        has_room: pipe.data.len() < pipe.capacity,
+        has_writer: pipe.writers > 0,
+        has_reader: pipe.readers > 0,
+    })
+}

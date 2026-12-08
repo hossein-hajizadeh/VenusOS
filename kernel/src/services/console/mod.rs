@@ -9,7 +9,7 @@ mod style;
 use crate::bootinfo::FramebufferInfo;
 pub use client::ConsoleClient;
 pub use input::{
-    clear_history, discard_input, history_entries, key, push_history, push_input_char,
+    clear_history, discard_input, has_input, history_entries, key, push_history, push_input_char,
     push_input_key, read_key, read_line_plain, register_completion, scroll_page, LINE_END_OF_INPUT,
     LINE_INTERRUPTED,
 };
