@@ -12,3 +12,5 @@ rustc-ice-*.txt
 .vs/
 .vscode/
 /apps_root
+/cs_apps/*/bin
+/cs_apps/*/obj

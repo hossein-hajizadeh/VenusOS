@@ -40,6 +40,17 @@ BOOT_RUST_APPS = cat
 # WebAssembly programs (wasm_apps/src/bin/<name>.rs), built for wasm32-wasip1; `wasm` runs them.
 WASM_APPS    = wasm_hello wasm_files
 WASM_APPS_DIR = wasm_apps/target/wasm32-wasip1/release
+# C# programs (cs_apps/<name>/), built with .NET 8 for WebAssembly (WASI). They go on the apps CD
+# in /apps as <name>.dll, and `wasm` runs them with .NET's runtime, dotnet.wasm, which goes in
+# /dotnet with the libraries they use. Needs the .NET SDK with the wasi-experimental-net8
+# workload (see the README); without `dotnet`, the apps CD has no C# programs.
+CS_APPS      = cscalc
+DOTNET_ROOT ?= $(HOME)/.dotnet
+DOTNET      ?= $(firstword $(shell command -v dotnet) $(wildcard $(DOTNET_ROOT)/dotnet))
+DOTNET_WASI  = $(lastword $(sort $(wildcard $(DOTNET_ROOT)/packs/Microsoft.NETCore.App.Runtime.Mono.wasi-wasm/8.0.*/runtimes/wasi-wasm)))
+# The libraries of .NET a program here may use (more can be added from $(DOTNET_WASI)/lib).
+CS_LIBS      = System.Runtime System.Console System.Runtime.InteropServices System.Threading
+CS_ROOT      = $(BUILD_DIR)/cs_root
 # TCC, the Tiny C Compiler (LGPL), so C can be compiled on VenusOS itself. Its source is fetched
 # at a fixed commit and built with musl like the C programs. It goes on the boot CD with what it
 # needs in /tcc: its own headers and libtcc1.a, and musl's headers, libc.a and start-up files.
@@ -119,8 +130,9 @@ run: iso $(DISK_IMG)
 	qemu-system-x86_64 -cdrom VenusOS.iso -drive format=raw,file=$(DISK_IMG),if=ide -serial stdio -m 512M
 
 # A second CD with only programs in /apps; inside VenusOS it shows up as /media/cdrom1.
-apps-iso: build $(C_APP_ELFS) $(CPP_APP_ELFS) rust-apps wasm-apps
+apps-iso: build $(C_APP_ELFS) $(CPP_APP_ELFS) rust-apps wasm-apps cs-apps
 	rm -rf apps_root && mkdir -p apps_root/apps
+	if [ -d $(CS_ROOT) ]; then cp -r $(CS_ROOT)/. apps_root/; fi
 	for app in $(APPS_CD_APPS); do cp welcome_app/target/$(TARGET_TRIPLE)/release/$$app apps_root/apps/$$app.elf; done
 	for app in $(C_APPS) $(CPP_APPS); do cp $(BUILD_DIR)/c_apps/$$app apps_root/apps/$$app.elf; done
 	for app in $(RUST_APPS); do cp $(RUST_APPS_DIR)/$$app apps_root/apps/$$app.elf; done
@@ -198,6 +210,27 @@ rust-apps:
 
 wasm-apps:
 	cd wasm_apps && cargo build --release
+
+# The C# programs and .NET's runtime, in $(CS_ROOT) as they go on the apps CD: /apps/<name>.dll,
+# and /dotnet/dotnet.wasm with the libraries and a copy of each program in /dotnet/managed,
+# where the runtime loads them from.
+cs-apps:
+	rm -rf $(CS_ROOT)
+	@if [ -z "$(DOTNET)" ] || [ -z "$(DOTNET_WASI)" ]; then \
+		echo "no .NET SDK with the wasi-experimental-net8 workload: no C# programs on the apps CD"; \
+		exit 0; \
+	fi; \
+	set -e; \
+	mkdir -p $(CS_ROOT)/apps $(CS_ROOT)/dotnet/managed; \
+	cp $(DOTNET_WASI)/native/dotnet.wasm $(CS_ROOT)/dotnet/; \
+	cp $(DOTNET_WASI)/native/System.Private.CoreLib.dll $(CS_ROOT)/dotnet/managed/; \
+	for lib in $(CS_LIBS); do cp $(DOTNET_WASI)/lib/net8.0/$$lib.dll $(CS_ROOT)/dotnet/managed/; done; \
+	for app in $(CS_APPS); do \
+		DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_NOLOGO=1 $(DOTNET) build -c Release -v quiet \
+			cs_apps/$$app -o $(BUILD_DIR)/cs_apps/$$app; \
+		cp $(BUILD_DIR)/cs_apps/$$app/$$app.dll $(CS_ROOT)/apps/; \
+		cp $(BUILD_DIR)/cs_apps/$$app/$$app.dll $(CS_ROOT)/dotnet/managed/; \
+	done
 
 $(WELCOME_APP_ELF): $(wildcard welcome_app/src/*.rs welcome_app/src/*/*.rs)
 	cd welcome_app && cargo build --release

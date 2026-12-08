@@ -252,6 +252,8 @@ fn runner_for(image: &[u8], path: Option<&str>) -> Option<(&'static str, &'stati
         Some((WASM_RUNNER, "a WebAssembly program"))
     } else if path.is_some_and(|path| path.ends_with(JS_SUFFIX)) {
         Some((JS_RUNNER, "a JavaScript program"))
+    } else if path.is_some_and(|path| path.ends_with(DOTNET_SUFFIX)) {
+        Some((WASM_RUNNER, "a .NET program"))
     } else {
         None
     }
@@ -292,6 +294,9 @@ const WASM_RUNNER: &str = "wasm";
 /// JavaScript files end with this, and run with the `js` program (rust_apps/src/bin/js.rs).
 const JS_SUFFIX: &str = ".js";
 const JS_RUNNER: &str = "js";
+/// .NET programs (C#, from cs_apps/) end with this; `wasm` runs them with .NET's runtime for
+/// WebAssembly.
+const DOTNET_SUFFIX: &str = ".dll";
 
 fn print_app_error(console: &ConsoleClient, name: &str, err: apps::AppError) {
     match err {

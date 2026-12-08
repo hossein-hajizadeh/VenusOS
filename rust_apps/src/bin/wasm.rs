@@ -3,11 +3,16 @@
 //! ```text
 //! wasm hello.wasm one two      a WASI program (C or Rust built for wasm32-wasip1): runs _start
 //! wasm add.wat add 2 3         any module, .wasm or .wat text: calls the function `add`
+//! wasm calc.dll 2+3            a C# program, with .NET's runtime for WASI (see `dotnet`)
 //! ```
 //!
 //! A WASI program gets its arguments, the environment, the terminal as fd 0, 1 and 2, and the
 //! whole file tree from `/`. A module that imports nothing from WASI gets nothing.
-use std::{env, fs, process};
+use std::{
+    env, fs,
+    path::{Path, PathBuf},
+    process,
+};
 
 use wasmi::{Engine, Extern, Func, Linker, Module, Store, Val, ValType};
 use wasmi_wasi::{ambient_authority, Dir, WasiCtx, WasiCtxBuilder};
@@ -21,7 +26,12 @@ fn main() {
         eprintln!("       wasm <module> <function> [numbers]   call one function");
         process::exit(2);
     }
-    match run(&args[1], &args[2..]) {
+    let result = if args[1].ends_with(".dll") {
+        dotnet(&args[1], &args[2..])
+    } else {
+        run(&args[1], &args[2..])
+    };
+    match result {
         Ok(code) => process::exit(code),
         Err(err) => {
             eprintln!("wasm: {}: {}", args[1], err);
@@ -72,6 +82,58 @@ fn run(path: &str, rest: &[String]) -> Result<i32, String> {
     };
     call(&mut store, func, numbers)?;
     Ok(0)
+}
+
+/// Run a .NET program (a C# one, from cs_apps/). .NET's runtime for WASI is `dotnet.wasm`, and
+/// it loads the program and the libraries from the folder `managed` next to it, relative to the
+/// current folder. So this finds that runtime folder, makes it the current folder, and runs
+/// `dotnet.wasm <name> args`. The runtime is next to the program, one folder up from a program
+/// in `managed`, or in `../dotnet`: the apps CD has it in `/dotnet` and the programs in `/apps`,
+/// with a copy in `/dotnet/managed`, which is the one that runs.
+fn dotnet(dll: &str, rest: &[String]) -> Result<i32, String> {
+    let dll = env::current_dir().map_err(|err| err.to_string())?.join(dll);
+    let name = dll
+        .file_stem()
+        .and_then(|stem| stem.to_str())
+        .ok_or("not a program name")?
+        .to_string();
+    let dir = dll.parent().unwrap_or(Path::new("/"));
+    let runtime = runtime_folder(dir).ok_or(
+        "the .NET runtime is not here: dotnet.wasm and its folder managed must be next to the \
+         program, one folder up, or in ../dotnet",
+    )?;
+    if !runtime
+        .join("managed")
+        .join(format!("{}.dll", name))
+        .is_file()
+    {
+        return Err(format!(
+            "{} has no {}.dll in managed, where the runtime loads programs from",
+            runtime.display(),
+            name
+        ));
+    }
+    env::set_current_dir(&runtime).map_err(|err| err.to_string())?;
+    // The runtime here has no ICU, the library for each language's rules: use the invariant
+    // ones (dates and numbers as in English).
+    if env::var_os("DOTNET_SYSTEM_GLOBALIZATION_INVARIANT").is_none() {
+        env::set_var("DOTNET_SYSTEM_GLOBALIZATION_INVARIANT", "1");
+    }
+    let mut runtime_args = vec![name];
+    runtime_args.extend(rest.iter().cloned());
+    run("dotnet.wasm", &runtime_args)
+}
+
+/// The folder with `dotnet.wasm` for a program in `dir` (see `dotnet`).
+fn runtime_folder(dir: &Path) -> Option<PathBuf> {
+    let parent = dir.parent().unwrap_or(dir);
+    [
+        dir.to_path_buf(),
+        parent.to_path_buf(),
+        parent.join("dotnet"),
+    ]
+    .into_iter()
+    .find(|candidate| candidate.join("dotnet.wasm").is_file())
 }
 
 /// Call `func` with `numbers` as its arguments and print what it returns.

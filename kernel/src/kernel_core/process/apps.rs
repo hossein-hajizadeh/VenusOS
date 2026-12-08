@@ -2,7 +2,8 @@
 //!
 //! A name such as `snake` is looked up in this order: the programs built into the kernel, the
 //! GRUB boot modules, then the folders of the search path, in order: `snake`, then
-//! `snake.elf`, `snake.sh` (a script), `snake.wasm` (WebAssembly) and `snake.js` (JavaScript).
+//! `snake.elf`, `snake.sh` (a script), `snake.wasm` (WebAssembly), `snake.js` (JavaScript) and
+//! `snake.dll` (a .NET program, C#).
 //! The first one found runs. The search path is the
 //! shell's `PATH` variable, [`DEFAULT_PATH`] at first; the caller passes it in.
 
@@ -154,6 +155,7 @@ fn find(name: &str, search_path: &str) -> Option<Result<&'static App, String>> {
             format!("{}.sh", name),
             format!("{}.wasm", name),
             format!("{}.js", name),
+            format!("{}.dll", name),
         ] {
             let path = fs::join(&dir, &file);
             if matches!(fs::stat(&path), Ok(stat) if stat.kind == fs::Kind::File) {

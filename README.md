@@ -66,8 +66,9 @@ The name is a tribute to my wife, Venus.
   environment variables (`set`, `$NAME`) that programs get as their environment, quotes,
   redirection and pipes (`>`, `>>`, `<`, `|`), and scripts (text files of commands, with
   `$1`...), with `/etc/profile` run at start-up like AUTOEXEC.BAT
-- User programs in Rust (with or without the standard library), C, C++, WebAssembly (WASI) and
-  JavaScript (QuickJS); a text editor, kibi, and a C compiler, TCC, that runs on VenusOS itself
+- User programs in Rust (with or without the standard library), C, C++, WebAssembly (WASI),
+  C# (.NET 8 on WebAssembly) and JavaScript (QuickJS); a text editor, kibi, and a C compiler,
+  TCC, that runs on VenusOS itself
 - A runtime test framework that runs test suites inside the kernel (`utest`)
 - A trace/log system with levels and filters, printed to serial; only warnings and errors
   also go on the screen (`debug trace console info` shows the rest there too)
@@ -102,6 +103,7 @@ rust_apps/            Rust programs with the standard library (Linux/musl), on t
                       `wasm` (WebAssembly), `js` (JavaScript), `kibi` (the editor) and
                       `grep`, `wc`, `sort`, `head`, `more` for pipes
 wasm_apps/            Rust programs built for WebAssembly (wasm32-wasip1), on the apps CD
+cs_apps/              C# programs, built with .NET 8 for WebAssembly, on the apps CD
 cd_files/             files copied onto the CD as they are (/etc/profile, sample scripts,
                       kibi's syntax colours)
 ```
@@ -116,6 +118,8 @@ The kernel was developed on Linux. You need:
 - QEMU to run it
 - `musl-gcc` (Debian/Ubuntu: `musl-tools`) for the C programs on the apps CD and for TCC
 - `git`, to fetch TCC's source the first time
+- for the C# programs (optional): the .NET SDK with the `wasi-experimental-net8` workload
+  (`dotnet workload install wasi-experimental-net8`); without it the apps CD has none
 
 ```sh
 rustup toolchain install nightly-2025-12-20 --component rust-src
@@ -399,6 +403,33 @@ The programs in `wasm_apps/` are Rust built for `wasm32-wasip1`
 (`rustup target add wasm32-wasip1`); C built with wasi-sdk works the same way. Being an
 interpreter, it is slower than a native program, and there are no threads or sockets.
 
+## C#
+
+C# runs on VenusOS through WebAssembly: .NET 8 can build a program for WASI, and its runtime
+(Mono) is itself a WebAssembly file, `dotnet.wasm`, so the `wasm` program above runs it. The
+apps CD has `cscalc`, a calculator (`cs_apps/cscalc`); a `.dll` in the search path runs by its
+name, like a `.wasm` file:
+
+```
+cscalc "2 + 3 * 4"           # 14
+cscalc                       # one expression a line: 1/3, sqrt(2)^2, 2^3^2, ans + 1 ...
+echo 6*7 | cscalc            # it reads from a pipe too
+```
+
+`make apps-iso` builds the programs in `cs_apps/` with `dotnet build` and puts each in `/apps`
+as `<name>.dll`, and .NET's runtime in `/dotnet`: `dotnet.wasm`, and in `/dotnet/managed` the
+few libraries the programs use (about 15 MB in all) with a copy of each program, because the
+runtime loads programs only from there. Given a `.dll`, `wasm` finds that runtime folder, makes
+it the current folder and runs `dotnet.wasm <name> args`. A runtime interpreted by an
+interpreter is slow to start: about 40 seconds in QEMU, where the same `wasm` program on Linux
+takes under 3; after that, a small program answers at once.
+
+Only .NET 8 works: from .NET 9 on, the output for WASI is a WebAssembly *component* (preview 2),
+which wasmi does not run. And wasmi is built with its `portable-dispatch` feature: its usual way
+of going from one instruction to the next is a tail call, which the compiler does not always
+turn into a jump, and then a long-running program like .NET's runtime takes a little more
+stack with every instruction until it runs out.
+
 ## JavaScript
 
 `js` (`rust_apps/src/bin/js.rs`) runs JavaScript with [QuickJS](https://bellard.org/quickjs/),
@@ -449,4 +480,5 @@ Frederic Cambus (BSD 2-Clause); its license text is kept in
 `kernel/src/drivers/display/font.rs`.
 
 The boot CD also carries TCC (LGPL 2.1, fetched and built from its own source) and musl's
-`libc.a` and headers (MIT).
+`libc.a` and headers (MIT). The apps CD carries .NET's runtime for WebAssembly and some of its
+libraries (MIT), copied from the .NET SDK.
