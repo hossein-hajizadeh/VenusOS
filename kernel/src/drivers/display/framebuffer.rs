@@ -7,8 +7,12 @@ use super::font::{self, GLYPH_HEIGHT, GLYPH_WIDTH};
 pub const FB_CELL_W: usize = GLYPH_WIDTH;
 pub const FB_CELL_H: usize = GLYPH_HEIGHT;
 
-const FB_FG: u32 = 0x00FF_FFFF;
-const FB_BG: u32 = 0x0000_0000;
+/// The 16 colours of VGA text mode, as 0xRRGGBB: black, blue, green, cyan, red, magenta, brown,
+/// light grey, then the bright forms of each. A cell's colour byte picks two of them.
+pub const PALETTE: [u32; 16] = [
+    0x00_0000, 0x00_00AA, 0x00_AA00, 0x00_AAAA, 0xAA_0000, 0xAA_00AA, 0xAA_5500, 0xAA_AAAA,
+    0x55_5555, 0x55_55FF, 0x55_FF55, 0x55_FFFF, 0xFF_5555, 0xFF_55FF, 0xFF_FF55, 0xFF_FFFF,
+];
 
 pub struct Framebuffer {
     pub addr: *mut u8,
@@ -69,18 +73,17 @@ pub fn scroll_up(fb: &Framebuffer, rows: usize) {
     }
 }
 
-pub fn draw_cell(fb: &Framebuffer, row: usize, col: usize, byte: u8, invert: bool) {
+/// Draw character `byte` in a cell. `color` is a VGA attribute byte: the foreground colour
+/// in the low four bits, the background in the high four (indexes into `PALETTE`).
+pub fn draw_cell(fb: &Framebuffer, row: usize, col: usize, byte: u8, color: u8) {
     let base_x = col * fb.cell_w;
     let base_y = row * fb.cell_h;
     if base_x >= fb.width || base_y >= fb.height {
         return;
     }
 
-    let (fg, bg) = if invert {
-        (FB_BG, FB_FG)
-    } else {
-        (FB_FG, FB_BG)
-    };
+    let fg = PALETTE[(color & 0x0F) as usize];
+    let bg = PALETTE[(color >> 4) as usize];
     let glyph = font::glyph(byte);
     for (y, bits) in glyph.iter().enumerate() {
         for x in 0..GLYPH_WIDTH {

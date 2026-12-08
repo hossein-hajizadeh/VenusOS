@@ -47,7 +47,9 @@ The name is a tribute to my wife, Venus.
   | `/dev` | devices: `null`, `zero`, `random`, `tty` |
   | `/proc` | system facts as text, made when read: `uptime`, `version`, `meminfo`, `cpuinfo`, `mounts`, `<pid>/status` |
 - VGA text console and a linear framebuffer console with a bitmap font; it understands the
-  ANSI escape sequences that move the cursor and clear the screen
+  ANSI escape sequences that move the cursor, clear the screen and set colours (16 colours,
+  bold, inverse; 256-colour and RGB requests get the nearest of the 16), and shows a UTF-8
+  character as one cell (line-drawing characters as `|`, `-`, `+`, others as `?`)
 - Real-time clock (CMOS), read at boot for the date and time
 - PS/2 keyboard: Shift, Caps Lock and Num Lock (with their lights), Ctrl+letter, Esc, F1-F12,
   the arrow and editing block and the keypad; a program in raw mode gets them as a Linux terminal
@@ -63,7 +65,8 @@ The name is a tribute to my wife, Venus.
   started by their name alone, looked up in a search path (`path`), with arguments (`fib 20`);
   environment variables (`set`, `$NAME`) that programs get as their environment, and scripts
   (text files of commands, with `$1`...), with `/etc/profile` run at start-up like AUTOEXEC.BAT
-- User programs in Rust (with or without the standard library), C, C++ and WebAssembly (WASI)
+- User programs in Rust (with or without the standard library), C, C++, WebAssembly (WASI) and
+  JavaScript (QuickJS); a text editor, kibi
 - A runtime test framework that runs test suites inside the kernel (`utest`)
 - A trace/log system with levels and filters, printed to serial and console
 
@@ -93,10 +96,11 @@ kernel/
 welcome_app/          user-space programs: `welcome` (embedded in the kernel), `src/bin/hello.rs`
                       (a GRUB module) and `src/bin/fib.rs` (a file in /apps on the CD)
 c_apps/               C programs (musl libc) and C++ programs (g++, glibc), on the apps CD
-rust_apps/            Rust programs with the standard library (Linux/musl), on the apps CD;
-                      `wasm`, the WebAssembly runner, is one of them
+rust_apps/            Rust programs with the standard library (Linux/musl), on the apps CD:
+                      `wasm` (WebAssembly), `js` (JavaScript) and `kibi` (the editor)
 wasm_apps/            Rust programs built for WebAssembly (wasm32-wasip1), on the apps CD
-cd_files/             files copied onto the CD as they are (/etc/profile, sample scripts)
+cd_files/             files copied onto the CD as they are (/etc/profile, sample scripts,
+                      kibi's syntax colours)
 ```
 
 ## Building
@@ -329,6 +333,32 @@ wasm /media/cdrom/apps/add.wat factorial 20
 The programs in `wasm_apps/` are Rust built for `wasm32-wasip1`
 (`rustup target add wasm32-wasip1`); C built with wasi-sdk works the same way. Being an
 interpreter, it is slower than a native program, and there are no threads or sockets.
+
+## JavaScript
+
+`js` (`rust_apps/src/bin/js.rs`) runs JavaScript with [QuickJS](https://bellard.org/quickjs/),
+through the [rquickjs](https://github.com/DelSkayn/rquickjs) crate. QuickJS is written in C;
+cargo builds it with musl-gcc into the same static program. A `.js` file in the search path
+runs by its name, like a `.wasm` file:
+
+```
+js_demo one two              # /media/cdrom/apps/js_demo.js: classes, JSON, files, promises
+js -e Math.pow(2,10)         # run some code and print the result
+js                           # type JavaScript line by line; an empty line ends
+```
+
+Besides the language (classes, closures, `JSON`, `Math`, promises and `async`), a
+script has `console.log`, `console.error`, `print`, `readFile(path)`, `writeFile(path, text)`,
+`exit(code)` and `scriptArgs`.
+
+## The text editor
+
+`kibi` is [kibi](https://github.com/ilai-deutel/kibi), a small editor in Rust in the style of
+nano, run unchanged: `kibi notes.txt`, then Ctrl+S saves, Ctrl+Q quits, Ctrl+F finds and Ctrl+G
+goes to a line. It colours Rust, C, JavaScript and shell scripts with the `.ini` files in
+`cd_files/share/kibi/syntax.d`. It needed what any full-screen terminal program needs: raw
+keys, the escape sequences for the cursor and colours, the window size (`TIOCGWINSZ`), `poll`
+and `fsync`.
 
 ## Running on real hardware
 

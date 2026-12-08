@@ -3,6 +3,7 @@ mod console;
 mod input;
 mod service;
 mod state;
+mod style;
 
 use crate::bootinfo::FramebufferInfo;
 pub use client::ConsoleClient;

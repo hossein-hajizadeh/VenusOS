@@ -131,8 +131,9 @@ fn list(console: &ConsoleClient) {
 
 /// Start program `name` (a name in the search path, or a path) with `args` after it in its
 /// `argv`, in the shell's current folder and with the shell's environment, and wait for it to
-/// end. A WebAssembly file runs with the `wasm` program, and any other file that is not an ELF
-/// program runs as a script. False if there is no program with that name.
+/// end. A WebAssembly file runs with the `wasm` program, a `.js` file with the `js` program,
+/// and any other file that is not an ELF program runs as a script. False if there is no
+/// program with that name.
 pub fn run_program(name: &str, args: &[&str], console: &ConsoleClient) -> bool {
     let cwd = cwd::current();
     let image = match apps::load(name, &cwd, &env::path()) {
@@ -143,24 +144,25 @@ pub fn run_program(name: &str, args: &[&str], console: &ConsoleClient) -> bool {
             return true;
         }
     };
-    if image.starts_with(WASM_MAGIC) {
-        drop(image);
-        let Some(path) = apps::path_of(name, &cwd, &env::path()) else {
-            return false;
-        };
-        let mut wasm_args: Vec<&str> = Vec::with_capacity(args.len() + 1);
-        wasm_args.push(&path);
-        wasm_args.extend_from_slice(args);
-        if !run_program(WASM_RUNNER, &wasm_args, console) {
-            console.write_line(&format!(
-                "{}: a WebAssembly program, but there is no `{}` program to run it",
-                name, WASM_RUNNER
-            ));
-        }
-        return true;
-    }
     if !image.starts_with(ELF_MAGIC) {
-        script::run(&image, name, args, console);
+        let path = apps::path_of(name, &cwd, &env::path());
+        let runner = if image.starts_with(WASM_MAGIC) {
+            Some((WASM_RUNNER, "a WebAssembly program"))
+        } else if path
+            .as_deref()
+            .is_some_and(|path| path.ends_with(JS_SUFFIX))
+        {
+            Some((JS_RUNNER, "a JavaScript program"))
+        } else {
+            None
+        };
+        match (runner, path) {
+            (Some((runner, kind)), Some(path)) => {
+                drop(image);
+                run_with(runner, kind, name, &path, args, console);
+            }
+            _ => script::run(&image, name, args, console),
+        }
         return true;
     }
     let mut argv: Vec<&str> = Vec::with_capacity(args.len() + 1);
@@ -183,12 +185,36 @@ pub fn run_program(name: &str, args: &[&str], console: &ConsoleClient) -> bool {
     true
 }
 
+/// Run file `path` with the program `runner` that understands it (`wasm`, `js`), as
+/// `runner path args...`.
+fn run_with(
+    runner: &str,
+    kind: &str,
+    name: &str,
+    path: &str,
+    args: &[&str],
+    console: &ConsoleClient,
+) {
+    let mut runner_args: Vec<&str> = Vec::with_capacity(args.len() + 1);
+    runner_args.push(path);
+    runner_args.extend_from_slice(args);
+    if !run_program(runner, &runner_args, console) {
+        console.write_line(&format!(
+            "{}: {}, but there is no `{}` program to run it",
+            name, kind, runner
+        ));
+    }
+}
+
 /// The first four bytes of every ELF file.
 const ELF_MAGIC: &[u8] = &[0x7F, b'E', b'L', b'F'];
 /// The first four bytes of every WebAssembly file.
 const WASM_MAGIC: &[u8] = &[0, b'a', b's', b'm'];
 /// The program that runs WebAssembly files (rust_apps/src/bin/wasm.rs, on the apps CD).
 const WASM_RUNNER: &str = "wasm";
+/// JavaScript files end with this, and run with the `js` program (rust_apps/src/bin/js.rs).
+const JS_SUFFIX: &str = ".js";
+const JS_RUNNER: &str = "js";
 
 fn print_app_error(console: &ConsoleClient, name: &str, err: apps::AppError) {
     match err {

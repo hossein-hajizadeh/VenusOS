@@ -4,6 +4,7 @@ use core::{
     sync::atomic::{AtomicBool, AtomicUsize, Ordering},
 };
 
+use super::style::{Style, DEFAULT_COLOR};
 use crate::drivers::display::{framebuffer, vga_text};
 
 const DEFAULT_WIDTH: usize = 80;
@@ -115,17 +116,32 @@ static mut CONSOLE: Console = Console::new();
 
 // CONSOLE
 
+/// One place on the screen: a character and its colour (see `style`).
+#[derive(Clone, Copy)]
+struct Cell {
+    byte: u8,
+    color: u8,
+}
+
+impl Cell {
+    const BLANK: Cell = Cell {
+        byte: b' ',
+        color: DEFAULT_COLOR,
+    };
+}
+
 pub(super) struct Console {
     row: usize,
     col: usize,
-    color: u8,
+    // The colour of new text, set by ESC[...m.
+    style: Style,
     cursor_visible: bool,
 
-    current_line: [u8; MAX_WIDTH],
+    current_line: [Cell; MAX_WIDTH],
     // What is currently drawn in each cell, so the cursor can be inverted and restored.
-    screen: [[u8; MAX_WIDTH]; MAX_HEIGHT],
+    screen: [[Cell; MAX_WIDTH]; MAX_HEIGHT],
 
-    scrollback: [[u8; MAX_WIDTH]; SCROLLBACK_LINES],
+    scrollback: [[Cell; MAX_WIDTH]; SCROLLBACK_LINES],
     scroll_head: usize,
     scroll_count: usize,
     scroll_position: usize, // 0 = live mode
@@ -133,6 +149,16 @@ pub(super) struct Console {
     esc_active: bool,
     esc_buf: [u8; ESC_BUF_LEN],
     esc_len: usize,
+
+    // A character went into the last column: the cursor stays there, and the next character
+    // starts a new line. Terminals (VT100, xterm) wait like this, so a program can fill a whole
+    // row and then write "\r\n" without getting an empty line in between.
+    wrap_pending: bool,
+
+    // A character of more than one byte (UTF-8) being read: the bytes still to come, and the
+    // code point so far.
+    utf8_remaining: u8,
+    utf8_code: u32,
 }
 
 impl Console {
@@ -140,13 +166,13 @@ impl Console {
         Self {
             row: 0,
             col: 0,
-            color: 0x0F,
+            style: Style::new(),
             cursor_visible: false,
 
-            current_line: [b' '; MAX_WIDTH],
-            screen: [[b' '; MAX_WIDTH]; MAX_HEIGHT],
+            current_line: [Cell::BLANK; MAX_WIDTH],
+            screen: [[Cell::BLANK; MAX_WIDTH]; MAX_HEIGHT],
 
-            scrollback: [[b' '; MAX_WIDTH]; SCROLLBACK_LINES],
+            scrollback: [[Cell::BLANK; MAX_WIDTH]; SCROLLBACK_LINES],
             scroll_head: 0,
             scroll_count: 0,
             scroll_position: 0,
@@ -154,6 +180,11 @@ impl Console {
             esc_active: false,
             esc_buf: [0; ESC_BUF_LEN],
             esc_len: 0,
+
+            wrap_pending: false,
+
+            utf8_remaining: 0,
+            utf8_code: 0,
         }
     }
 
@@ -163,6 +194,7 @@ impl Console {
         }
         self.row = 0;
         self.col = 0;
+        self.wrap_pending = false;
         self.scroll_position = 0;
     }
 
@@ -172,7 +204,7 @@ impl Console {
             return;
         }
         for col in 0..width {
-            self.write_cell(row, col, b' ');
+            self.put_cell(row, col, Cell::BLANK);
         }
     }
 
@@ -220,6 +252,10 @@ impl Console {
     }
 
     pub(super) fn write_byte(&mut self, byte: u8) {
+        // A character cut short by an ASCII byte is dropped.
+        if byte.is_ascii() {
+            self.utf8_remaining = 0;
+        }
         if self.esc_active {
             if self.process_escape(byte) {
                 self.apply_escape();
@@ -235,27 +271,63 @@ impl Console {
                 self.esc_len = 0;
             }
             b'\n' => self.newline(),
-            b'\r' => self.col = 0,
+            b'\r' => {
+                self.col = 0;
+                self.wrap_pending = false;
+            }
             b'\x08' | 0x7F => self.backspace(),
             // A tab moves to the next column that is a multiple of 8.
-            b'\t' => loop {
-                self.record_char(b' ');
-                self.write_cell(self.row, self.col, b' ');
-                self.advance();
-                if self.col % 8 == 0 {
-                    break;
+            b'\t' => {
+                self.wrap_if_pending();
+                loop {
+                    self.record_char(b' ');
+                    self.write_cell(self.row, self.col, b' ');
+                    self.advance();
+                    if self.col % 8 == 0 || self.wrap_pending {
+                        break;
+                    }
                 }
-            },
-            byte if byte.is_ascii() => {
-                self.record_char(byte);
-                self.write_cell(self.row, self.col, byte);
-                self.advance();
             }
-            _ => {}
+            byte if byte.is_ascii() => self.put_char(byte),
+            byte => self.utf8_byte(byte),
         }
     }
 
+    /// Write a character at the cursor and move past it.
+    fn put_char(&mut self, byte: u8) {
+        self.wrap_if_pending();
+        self.record_char(byte);
+        self.write_cell(self.row, self.col, byte);
+        self.advance();
+    }
+
+    /// A byte of a UTF-8 character of two to four bytes. The font has only ASCII, so the whole
+    /// character becomes one cell: a line-drawing character the nearest ASCII one, anything
+    /// else `?`. One cell each keeps the columns where the program expects them.
+    fn utf8_byte(&mut self, byte: u8) {
+        if byte & 0xC0 == 0x80 {
+            // A continuation byte: six more bits.
+            if self.utf8_remaining == 0 {
+                return;
+            }
+            self.utf8_code = self.utf8_code << 6 | (byte & 0x3F) as u32;
+            self.utf8_remaining -= 1;
+            if self.utf8_remaining == 0 {
+                self.put_char(ascii_stand_in(self.utf8_code));
+            }
+            return;
+        }
+        // The first byte says how many follow: 110xxxxx one, 1110xxxx two, 11110xxx three.
+        (self.utf8_remaining, self.utf8_code) = match byte {
+            0xC0..=0xDF => (1, (byte & 0x1F) as u32),
+            0xE0..=0xEF => (2, (byte & 0x0F) as u32),
+            0xF0..=0xF7 => (3, (byte & 0x07) as u32),
+            _ => (0, 0),
+        };
+    }
+
     pub(super) fn newline(&mut self) {
+        self.wrap_pending = false;
         let fb_active = framebuffer_active();
         let was_scrolled = self.scroll_position != 0;
         self.commit_line();
@@ -269,14 +341,14 @@ impl Console {
                     framebuffer::scroll_up(fb, console_height());
                 }
                 self.screen.copy_within(1..height, 0);
-                self.screen[height - 1] = [b' '; MAX_WIDTH];
+                self.screen[height - 1] = [Cell::BLANK; MAX_WIDTH];
                 self.row = height - 1;
             } else {
                 self.row = height - 1;
             }
         }
 
-        self.current_line = [b' '; MAX_WIDTH];
+        self.current_line = [Cell::BLANK; MAX_WIDTH];
         self.scroll_position = 0;
         if fb_active {
             if was_scrolled {
@@ -290,16 +362,26 @@ impl Console {
     }
 
     pub(super) fn backspace(&mut self) {
+        // Right after the last column was written, the character to erase is under the cursor.
+        if self.wrap_pending {
+            self.wrap_pending = false;
+            self.blank_cell(self.row, self.col);
+            return;
+        }
         if self.col > 0 {
             self.col -= 1;
-            self.write_cell(self.row, self.col, b' ');
-            self.current_line[self.col] = b' ';
+            self.blank_cell(self.row, self.col);
         }
     }
 
     /// Move the cursor one cell left without changing the text, to the end of the previous row
     /// at the start of a row.
     pub(super) fn cursor_left(&mut self) {
+        // Waiting to wrap, the cursor is just after the last column: one left is that column.
+        if self.wrap_pending {
+            self.wrap_pending = false;
+            return;
+        }
         if self.col > 0 {
             self.col -= 1;
         } else if self.row > 0 {
@@ -310,6 +392,7 @@ impl Console {
 
     /// Move the cursor one cell right without changing the text.
     pub(super) fn cursor_right(&mut self) {
+        self.wrap_pending = false;
         self.col += 1;
         if self.col >= console_width() {
             self.col = 0;
@@ -317,59 +400,59 @@ impl Console {
         }
     }
 
+    /// Move past the character just written. In the last column the cursor stays and waits
+    /// (`wrap_pending`) instead of starting a new line at once.
     pub(super) fn advance(&mut self) {
-        self.col += 1;
-        if self.col >= console_width() {
+        if self.col + 1 >= console_width() {
+            self.wrap_pending = true;
+        } else {
+            self.col += 1;
+        }
+    }
+
+    /// Start the new line that a character in the last column left waiting.
+    fn wrap_if_pending(&mut self) {
+        if self.wrap_pending {
             self.newline();
         }
     }
 
+    /// Write a character in the colour of new text.
     pub(super) fn write_cell(&mut self, row: usize, col: usize, byte: u8) {
+        let color = self.style.color();
+        self.put_cell(row, col, Cell { byte, color });
+    }
+
+    fn put_cell(&mut self, row: usize, col: usize, cell: Cell) {
         if row >= console_height() || col >= console_width() {
             return;
         }
-        self.screen[row][col] = byte;
-        if let Some(fb) = framebuffer() {
-            framebuffer::draw_cell(fb, row, col, byte, false);
-        } else {
-            vga_text::write_cell(row, col, byte, self.color);
-        }
+        self.screen[row][col] = cell;
+        draw(row, col, cell);
     }
 
-    pub(super) fn cell_byte(&self, row: usize, col: usize) -> u8 {
-        if row >= console_height() || col >= console_width() {
-            return b' ';
-        }
-        self.screen[row][col]
-    }
-
+    /// Show a cell with foreground and background swapped (the text and mouse cursors).
     pub(super) fn invert_cell(&mut self, row: usize, col: usize) {
         if row >= console_height() || col >= console_width() {
             return;
         }
-
-        if let Some(fb) = framebuffer() {
-            framebuffer::draw_cell(fb, row, col, self.cell_byte(row, col), true);
-        } else {
-            vga_text::invert_cell(row, col);
-        }
+        let cell = self.screen[row][col];
+        let color = cell.color.rotate_left(4);
+        draw(row, col, Cell { color, ..cell });
     }
 
+    /// Show a cell as it really is again, after `invert_cell`.
     pub(super) fn restore_cell(&mut self, row: usize, col: usize) {
         if row >= console_height() || col >= console_width() {
             return;
         }
-
-        if let Some(fb) = framebuffer() {
-            framebuffer::draw_cell(fb, row, col, self.cell_byte(row, col), false);
-        } else {
-            vga_text::restore_cell(row, col, self.color);
-        }
+        draw(row, col, self.screen[row][col]);
     }
 
     pub(super) fn record_char(&mut self, byte: u8) {
         if self.col < console_width() {
-            self.current_line[self.col] = byte;
+            let color = self.style.color();
+            self.current_line[self.col] = Cell { byte, color };
         }
     }
 
@@ -425,13 +508,13 @@ impl Console {
         for i in 0..history_lines {
             let idx = (oldest + start + i) % SCROLLBACK_LINES;
             for col in 0..width {
-                self.write_cell(i, col, self.scrollback[idx][col]);
+                self.put_cell(i, col, self.scrollback[idx][col]);
             }
         }
 
         let live_row = height - 1;
         for col in 0..width {
-            self.write_cell(live_row, col, self.current_line[col]);
+            self.put_cell(live_row, col, self.current_line[col]);
         }
 
         self.row = live_row;
@@ -458,7 +541,7 @@ impl Console {
         for i in 0..lines {
             let idx = (oldest + start + i) % SCROLLBACK_LINES;
             for col in 0..width {
-                self.write_cell(self.row, col, self.scrollback[idx][col]);
+                self.put_cell(self.row, col, self.scrollback[idx][col]);
             }
             self.row += 1;
         }
@@ -466,7 +549,7 @@ impl Console {
         self.col = self
             .current_line
             .iter()
-            .position(|&c| c == b' ')
+            .position(|cell| cell.byte == b' ')
             .unwrap_or(width);
     }
 
@@ -489,8 +572,9 @@ impl Console {
     /// | `ESC[nA` ... `D`| move it n cells up, down, right, left                  |
     /// | `ESC[J`, `2J`   | clear from the cursor to the end of the screen, or all |
     /// | `ESC[K`, `2K`   | clear from the cursor to the end of the line, or all   |
+    /// | `ESC[...m`      | colours, bold, inverse (see `style`)                   |
     ///
-    /// Everything else (colours `m`, hiding the cursor `?25l`, ...) is ignored.
+    /// Everything else (hiding the cursor `?25l`, ...) is ignored.
     fn apply_escape(&mut self) {
         let len = self.esc_len.min(ESC_BUF_LEN);
         let Some((&action, body)) = self.esc_buf[..len].split_last() else {
@@ -500,6 +584,10 @@ impl Console {
             return;
         };
         if params.first() == Some(&b'?') {
+            return;
+        }
+        if action == b'm' {
+            self.style.apply(params);
             return;
         }
         // Up to two numbers; a missing one is 0.
@@ -548,10 +636,16 @@ impl Console {
         self.current_line = self.screen[self.row];
     }
 
+    /// Erase a cell. It keeps the background colour of new text, as on Linux terminals, so a
+    /// program can colour a whole line by erasing it.
     fn blank_cell(&mut self, row: usize, col: usize) {
-        self.write_cell(row, col, b' ');
+        let blank = Cell {
+            byte: b' ',
+            color: self.style.color(),
+        };
+        self.put_cell(row, col, blank);
         if row == self.row && col < MAX_WIDTH {
-            self.current_line[col] = b' ';
+            self.current_line[col] = blank;
         }
     }
 
@@ -560,5 +654,27 @@ impl Console {
         let width = console_width();
         self.row = row.min(height - 1);
         self.col = col.min(width - 1);
+        self.wrap_pending = false;
+    }
+}
+
+/// The ASCII character shown for a character the font does not have: box-drawing lines (as
+/// editors draw them) by their look, anything else as `?`.
+fn ascii_stand_in(code: u32) -> u8 {
+    match code {
+        0x2500 | 0x2501 | 0x2504 | 0x2505 | 0x2508 | 0x2509 | 0x2550 => b'-',
+        0x2502 | 0x2503 | 0x2506 | 0x2507 | 0x250A | 0x250B | 0x2551 => b'|',
+        0x250C..=0x254B | 0x2552..=0x256C => b'+',
+        0x00A0 => b' ',
+        _ => b'?',
+    }
+}
+
+/// Show a cell on the screen, in the framebuffer or in VGA text mode.
+fn draw(row: usize, col: usize, cell: Cell) {
+    if let Some(fb) = framebuffer() {
+        framebuffer::draw_cell(fb, row, col, cell.byte, cell.color);
+    } else {
+        vga_text::write_cell(row, col, cell.byte, cell.color);
     }
 }

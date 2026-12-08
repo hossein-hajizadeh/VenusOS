@@ -17,45 +17,16 @@ pub fn disable_hw_cursor() {
     }
 }
 
+/// Write a character and its colour (foreground in the low four bits, background in the high
+/// four). The top bit makes the cell blink in text mode, so a bright background shows as the
+/// normal one.
 pub fn write_cell(row: usize, col: usize, byte: u8, color: u8) {
     if row >= VGA_HEIGHT || col >= VGA_WIDTH {
         return;
     }
+    let color = color & 0x7F;
     let entry = ((color as u16) << 8) | byte as u16;
     unsafe {
         VGA_BUFFER.add(row * VGA_WIDTH + col).write_volatile(entry);
-    }
-}
-
-pub fn invert_cell(row: usize, col: usize) {
-    if row >= VGA_HEIGHT || col >= VGA_WIDTH {
-        return;
-    }
-    unsafe {
-        let cell = VGA_BUFFER.add(row * VGA_WIDTH + col).read_volatile();
-        let byte = (cell & 0x00FF) as u8;
-        let attr = (cell >> 8) as u8;
-        let blink = attr & 0x80;
-        let fg = attr & 0x0F;
-        let bg = (attr & 0x70) >> 4;
-        let new_attr = blink | (fg << 4) | bg;
-        let new_cell = ((new_attr as u16) << 8) | byte as u16;
-        VGA_BUFFER
-            .add(row * VGA_WIDTH + col)
-            .write_volatile(new_cell);
-    }
-}
-
-pub fn restore_cell(row: usize, col: usize, color: u8) {
-    if row >= VGA_HEIGHT || col >= VGA_WIDTH {
-        return;
-    }
-    unsafe {
-        let cell = VGA_BUFFER.add(row * VGA_WIDTH + col).read_volatile();
-        let byte = (cell & 0x00FF) as u8;
-        let new_cell = ((color as u16) << 8) | byte as u16;
-        VGA_BUFFER
-            .add(row * VGA_WIDTH + col)
-            .write_volatile(new_cell);
     }
 }

@@ -7,6 +7,10 @@ edition = "2021"
 # The WebAssembly interpreter for the `wasm` program, and WASI (preview 1) for it.
 wasmi = "2.0.5"
 wasmi_wasi = "2.0.5"
+# The text editor (kibi, MIT or Apache-2.0); src/bin/kibi.rs starts it.
+kibi = "0.3.3"
+# QuickJS, the JavaScript engine (MIT), for the `js` program.
+rquickjs = "0.15.0"
 
 [workspace]
 

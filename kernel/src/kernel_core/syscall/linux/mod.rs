@@ -68,6 +68,8 @@ const SYS_KILL: u64 = 62;
 const SYS_UNAME: u64 = 63;
 const SYS_FCNTL: u64 = 72;
 const SYS_TRUNCATE: u64 = 76;
+const SYS_FSYNC: u64 = 74;
+const SYS_FDATASYNC: u64 = 75;
 const SYS_FTRUNCATE: u64 = 77;
 const SYS_GETCWD: u64 = 79;
 const SYS_CHDIR: u64 = 80;
@@ -166,6 +168,7 @@ pub fn handle(number: u64, args: &[u64; 6]) -> i64 {
         SYS_GETDENTS64 => files::getdents64(a0, a1, a2),
         SYS_TRUNCATE => files::truncate(a0, a1),
         SYS_FTRUNCATE => files::ftruncate(a0, a1),
+        SYS_FSYNC | SYS_FDATASYNC => fsync(a0),
         SYS_MKDIR => files::mkdir_at(AT_FDCWD, a0),
         SYS_MKDIRAT => files::mkdir_at(a0, a1),
         SYS_RMDIR => files::rmdir(a0),
@@ -280,6 +283,14 @@ fn writev(fd: u64, iov: u64, iovcnt: u64) -> SysResult<i64> {
 }
 
 /// `ioctl(fd, request, arg)`: only for the terminal (see `terminal.rs`); a file is not one.
+/// `fsync(fd)` and `fdatasync(fd)`: make sure what was written is on the disk. It already is:
+/// a write goes to the disk before the call returns (see `files`), so there is nothing to wait
+/// for. Editors call this after saving.
+fn fsync(fd: u64) -> SysResult<i64> {
+    files::is_terminal(fd)?;
+    Ok(0)
+}
+
 /// `poll(fds, count, timeout)`: which of these fds can be read or written now. Nothing here
 /// waits: an open fd is ready for whatever it asks (a read from the terminal then waits for a
 /// line), and one that is not open gets POLLNVAL. Rust's standard library calls this at
