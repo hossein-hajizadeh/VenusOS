@@ -19,7 +19,8 @@ APPS_CD_APPS = primes calc
 # C programs (c_apps/<name>.c), built with musl libc and also put on the apps CD. They are
 # position-independent (-static-pie): the kernel places them at 0x8000400000, and musl's
 # startup code fixes up its own pointers. They talk to the kernel through Linux system calls.
-C_APPS       = c_hello c_files c_memory c_float c_names c_dirs c_clock c_snake c_bigfile c_keys
+# Each is linked with c_apps/venus/spawn.c, posix_spawn for VenusOS.
+C_APPS       = c_hello c_files c_memory c_float c_names c_dirs c_clock c_snake c_bigfile c_keys c_menu
 MUSL_CC     ?= musl-gcc
 C_APP_FLAGS  = -static-pie -O2 -Wall -s
 C_APP_ELFS   = $(patsubst %,$(BUILD_DIR)/c_apps/%,$(C_APPS))
@@ -81,6 +82,7 @@ iso: build $(KERNEL_ELF)
 	mkdir -p iso_root/apps
 	for app in $(CDROM_APPS); do cp welcome_app/target/$(TARGET_TRIPLE)/release/$$app iso_root/apps/$$app.elf; done
 	echo 'VenusOS CD. Programs in /media/cdrom/apps run by their name, e.g. fib' > iso_root/README.TXT
+	cp -r cd_files/. iso_root/
 	cp boot/grub.cfg iso_root/boot/grub/grub.cfg
 	@command -v $(GRUB_MKSTANDALONE) >/dev/null || (echo "Missing $(GRUB_MKSTANDALONE) for UEFI boot; install grub-efi-amd64 (or equivalent)" && exit 1)
 	mkdir -p iso_root/EFI/BOOT
@@ -137,10 +139,10 @@ debug-gdb: iso $(DISK_IMG)
 $(DISK_IMG):
 	qemu-img create -f raw $(DISK_IMG) $(DISK_SIZE)
 
-$(BUILD_DIR)/c_apps/%: c_apps/%.c
+$(BUILD_DIR)/c_apps/%: c_apps/%.c c_apps/venus/spawn.c
 	@command -v $(MUSL_CC) >/dev/null || (echo "Missing $(MUSL_CC) for the C programs; install musl-tools" && exit 1)
 	mkdir -p $(dir $@)
-	$(MUSL_CC) $(C_APP_FLAGS) -o $@ $<
+	$(MUSL_CC) $(C_APP_FLAGS) -o $@ $< c_apps/venus/spawn.c
 
 $(BUILD_DIR)/c_apps/%: c_apps/%.cpp
 	mkdir -p $(dir $@)

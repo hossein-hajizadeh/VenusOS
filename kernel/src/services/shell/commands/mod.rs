@@ -5,6 +5,7 @@ mod rest;
 mod runtime_testing;
 mod system;
 mod test;
+mod vars;
 
 pub use app::{run_program, AppCommand, PathCommand, WelcomeAppCommand};
 pub use debug::DebugCommand;
@@ -13,6 +14,7 @@ pub use rest::RestCommand;
 pub use runtime_testing::RuntimeTestingCommand;
 pub use system::SystemCommand;
 pub use test::TestCommand;
+pub use vars::{EchoCommand, SetCommand, UnsetCommand};
 
 use crate::services::shell::registry::CommandRegistry;
 
@@ -25,6 +27,10 @@ pub fn init_commands(registry: &mut CommandRegistry) {
     registry.register(CdCommand);
     registry.register(PwdCommand);
     registry.register(PathCommand);
+    registry.register(SetCommand::new("set"));
+    registry.register(SetCommand::new("export"));
+    registry.register(UnsetCommand);
+    registry.register(EchoCommand);
     registry.register(TestCommand);
     registry.register(RuntimeTestingCommand);
     registry.register(SystemCommand);

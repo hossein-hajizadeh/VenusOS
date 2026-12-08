@@ -225,7 +225,13 @@ fn ls(path: &str, with_title: bool, console: &ConsoleClient) {
 fn cat(path: &str, console: &ConsoleClient) {
     match fs::read_file(&cwd::absolute(path)) {
         Ok(data) => match core::str::from_utf8(&data) {
-            Ok(text) => console.write(text),
+            Ok(text) => {
+                console.write(text);
+                // Keep the next prompt on a line of its own.
+                if !text.is_empty() && !text.ends_with('\n') {
+                    console.write_line("");
+                }
+            }
             Err(_) => console.write_line(&format!("<binary file, {} bytes>", data.len())),
         },
         Err(err) => print_error(console, path, err),

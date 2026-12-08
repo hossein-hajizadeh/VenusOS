@@ -4,30 +4,34 @@ use crate::{
 };
 use alloc::string::String;
 use core::str;
-use spin::{Mutex, Once};
+use spin::Once;
 
 mod commands;
 mod completion;
 pub mod cwd;
+mod env;
 mod glob;
 mod registry;
+mod script;
 
 use commands::init_commands;
 pub use registry::CommandRegistry;
 
-static SHELL_REGISTRY: Once<Mutex<CommandRegistry>> = Once::new();
+/// The commands. It does not change after it is made, so it needs no lock, and a command
+/// (a script) can run other commands.
+static SHELL_REGISTRY: Once<CommandRegistry> = Once::new();
 
-fn registry() -> &'static Mutex<CommandRegistry> {
+fn registry() -> &'static CommandRegistry {
     SHELL_REGISTRY.call_once(|| {
         let mut registry = CommandRegistry::new();
         init_commands(&mut registry);
-        Mutex::new(registry)
+        registry
     })
 }
 
 /// Ensure a shared registry exists before commands start running.
 pub fn init_runtime() {
-    let _ = registry().lock();
+    let _ = registry();
 }
 
 /// Execute a command from a string using a temporary console client.
@@ -42,7 +46,7 @@ pub fn execute_command(command: &str) {
         Err(_) => return,
     };
 
-    registry().lock().execute(command, &console);
+    registry().execute(command, &console);
     trace_info!("[SHELL] Executed command: {}", command);
     scheduler::maybe_yield();
 }
@@ -74,7 +78,7 @@ pub fn process_serial_input() {
 
 /// Handle a command while reusing the existing console client.
 pub fn handle_command(command: &str, console: &ConsoleClient) {
-    registry().lock().execute(command, console);
+    registry().execute(command, console);
 }
 
 /// Start the interactive shell loop.
@@ -86,6 +90,7 @@ pub fn start() {
     console.write_line("VenusOS Shell v0.1.0");
     console.write_line("Type 'system help' for available commands, or a program's name to run it.");
     console.write_line("");
+    script::run_profile(&console);
 
     let mut buffer = [0u8; 256];
 
@@ -121,6 +126,5 @@ pub fn start() {
 }
 
 fn complete_command_line(line: &str) -> Option<String> {
-    let guard = registry().lock();
-    completion::complete_registry_line(&guard, line)
+    completion::complete_registry_line(registry(), line)
 }

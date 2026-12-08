@@ -1,12 +1,12 @@
 //! The programs the shell can start by name, and where it looks for them.
 //!
 //! A name such as `snake` is looked up in this order: the programs built into the kernel, the
-//! GRUB boot modules, then the folders of the search path (`PATH` on Linux), in order:
-//! `snake`, then `snake.elf`. The first one found runs. The default search path is
-//! [`DEFAULT_PATH`]; `path` in the shell shows or changes it.
+//! GRUB boot modules, then the folders of the search path, in order: `snake`, then
+//! `snake.elf`, then `snake.sh` (a script). The first one found runs. The search path is the
+//! shell's `PATH` variable, [`DEFAULT_PATH`] at first; the caller passes it in.
 
 use alloc::{borrow::Cow, format, string::String, vec::Vec};
-use spin::{Once, RwLock};
+use spin::Once;
 
 use super::bundled_apps;
 use crate::{bootinfo::BootModule, fs, trace_info, trace_warn};
@@ -14,29 +14,12 @@ use crate::{bootinfo::BootModule, fs, trace_info, trace_warn};
 /// The folder on the disk that `app install` copies programs into.
 pub const APP_DIR: &str = "/apps";
 
-/// Where programs are looked for, `:` between folders: the disk first, so an installed copy
+/// Where programs are looked for at first, `:` between folders: the disk first, so an installed copy
 /// wins over the one on a CD. A folder that does not exist (no second CD) is skipped.
 pub const DEFAULT_PATH: &str = "/apps:/media/cdrom0/apps:/media/cdrom1/apps";
 
-/// The search path; empty means [`DEFAULT_PATH`].
-static SEARCH_PATH: RwLock<String> = RwLock::new(String::new());
-
-/// The search path as the shell shows it: folders separated by `:`.
-pub fn search_path() -> String {
-    let path = SEARCH_PATH.read();
-    if path.is_empty() {
-        String::from(DEFAULT_PATH)
-    } else {
-        path.clone()
-    }
-}
-
-pub fn set_search_path(path: &str) {
-    *SEARCH_PATH.write() = String::from(path);
-}
-
-fn search_dirs() -> Vec<String> {
-    search_path()
+fn search_dirs(search_path: &str) -> Vec<String> {
+    search_path
         .split(':')
         .filter(|dir| !dir.is_empty())
         .map(String::from)
@@ -124,7 +107,7 @@ pub struct AppInfo {
 
 /// Every program the shell knows by name, in the order they are looked for. When two have the
 /// same name, the first one wins.
-pub fn list() -> Vec<AppInfo> {
+pub fn list(search_path: &str) -> Vec<AppInfo> {
     let mut apps: Vec<AppInfo> = in_memory()
         .map(|(app, source)| AppInfo {
             name: String::from(app.name),
@@ -133,7 +116,7 @@ pub fn list() -> Vec<AppInfo> {
             path: None,
         })
         .collect();
-    for dir in search_dirs() {
+    for dir in search_dirs(search_path) {
         let Ok(entries) = fs::list_dir(&dir) else {
             continue;
         };
@@ -159,12 +142,16 @@ fn in_memory() -> impl Iterator<Item = (&'static App, AppSource)> {
 }
 
 /// Where the program called `name` is: in memory, or the path of its file in the search path.
-fn find(name: &str) -> Option<Result<&'static App, String>> {
+fn find(name: &str, search_path: &str) -> Option<Result<&'static App, String>> {
     if let Some((app, _)) = in_memory().find(|(app, _)| app.name == name) {
         return Some(Ok(app));
     }
-    for dir in search_dirs() {
-        for file in [String::from(name), format!("{}.elf", name)] {
+    for dir in search_dirs(search_path) {
+        for file in [
+            String::from(name),
+            format!("{}.elf", name),
+            format!("{}.sh", name),
+        ] {
             let path = fs::join(&dir, &file);
             if matches!(fs::stat(&path), Ok(stat) if stat.kind == fs::Kind::File) {
                 return Some(Err(path));
@@ -184,11 +171,15 @@ pub enum AppError {
 /// Get a program's ELF image. Anything with a `/` is a path, from the folder `cwd` if it does
 /// not start with `/` (`./hello.elf`, `/media/cdrom1/apps/fib.elf`); a plain name is looked
 /// up (see the top of this file).
-pub fn load(name_or_path: &str, cwd: &str) -> Result<Cow<'static, [u8]>, AppError> {
+pub fn load(
+    name_or_path: &str,
+    cwd: &str,
+    search_path: &str,
+) -> Result<Cow<'static, [u8]>, AppError> {
     let path = if name_or_path.contains('/') {
         fs::join(cwd, name_or_path)
     } else {
-        match find(name_or_path).ok_or(AppError::UnknownName)? {
+        match find(name_or_path, search_path).ok_or(AppError::UnknownName)? {
             Ok(app) => return Ok(Cow::Borrowed(app.image)),
             Err(path) => path,
         }
@@ -198,11 +189,11 @@ pub fn load(name_or_path: &str, cwd: &str) -> Result<Cow<'static, [u8]>, AppErro
 
 /// Copy a program onto the disk into /apps, from a path (usually on a CD) or from a name found
 /// in the search path outside /apps. Returns the new path, e.g. `/apps/primes.elf`.
-pub fn install(name_or_path: &str, cwd: &str) -> Result<String, AppError> {
+pub fn install(name_or_path: &str, cwd: &str, search_path: &str) -> Result<String, AppError> {
     let from = if name_or_path.contains('/') {
         fs::join(cwd, name_or_path)
     } else {
-        list()
+        list(search_path)
             .into_iter()
             .filter(|app| app.name == name_or_path)
             .filter_map(|app| app.path)

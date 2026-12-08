@@ -54,8 +54,10 @@ impl CommandRegistry {
     }
 
     /// Run one command line: the first word is a command, or else a program (a name looked up
-    /// in the search path, or a path). Wildcards in the other words are expanded first.
+    /// in the search path, or a path). Variables (`$NAME`) are put in first, then wildcards in
+    /// the other words are expanded.
     pub fn execute(&self, command_line: &str, console: &ConsoleClient) -> bool {
+        let command_line = super::env::expand(command_line);
         let parts: Vec<&str> = command_line.split_whitespace().collect();
         if parts.is_empty() {
             return true;

@@ -106,7 +106,7 @@ fn case_create_user_process_table_full() -> bool {
 fn case_create_user_process_from_elf() -> bool {
     const TEST_ENTRY: u64 = DEMO_ENTRY_ADDR;
     let image = build_console_demo_elf("[ELF] Hello from runtime test!\n");
-    match process::create_user_process_from_elf(&image, &["demo"], "/") {
+    match process::create_user_process_from_elf(&image, &["demo"], &[], "/") {
         Ok(loaded) => {
             if loaded.entry_point.as_u64() != TEST_ENTRY {
                 trace_warn!(

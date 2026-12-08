@@ -572,6 +572,11 @@ pub fn fchdir(fd: u64) -> SysResult<i64> {
     Ok(0)
 }
 
+/// The current folder of the calling process.
+pub(super) fn cwd() -> String {
+    with_table(|table| table.cwd.clone())
+}
+
 /// `getcwd(buffer, size)`: the current folder, ending in a 0 byte. The system call returns its
 /// length with the 0 (the C function returns the buffer).
 pub fn getcwd(buffer: u64, size: u64) -> SysResult<i64> {
@@ -633,7 +638,7 @@ fn is_not_found(err: &fs::Error) -> bool {
 }
 
 /// A file system error as a Linux error number.
-fn errno(err: fs::Error) -> i64 {
+pub(super) fn errno(err: fs::Error) -> i64 {
     use fs::Error;
     match err {
         Error::NotFound => ENOENT,

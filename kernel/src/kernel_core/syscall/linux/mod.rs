@@ -11,12 +11,14 @@
 //! - `files.rs`: file descriptors, files, folders and the current folder
 //! - `terminal.rs`: the keyboard and the screen, canonical and raw mode (termios)
 //! - `memory.rs`: memory for malloc (brk, mmap, munmap) and page protection (mprotect)
+//! - `spawn.rs`: starting another program and waiting for it
 //! - `time.rs`: the clocks and sleeping
 //! - `system.rs`: the system's name, random bytes, limits, thread locks (futex) and signals
 //! - `user.rs`: checking and reading the program's memory
 
 mod files;
 mod memory;
+mod spawn;
 mod system;
 mod terminal;
 mod time;
@@ -60,6 +62,7 @@ const SYS_DUP2: u64 = 33;
 const SYS_NANOSLEEP: u64 = 35;
 const SYS_GETPID: u64 = 39;
 const SYS_EXIT: u64 = 60;
+const SYS_WAIT4: u64 = 61;
 const SYS_KILL: u64 = 62;
 const SYS_UNAME: u64 = 63;
 const SYS_FCNTL: u64 = 72;
@@ -108,7 +111,9 @@ const EPERM: i64 = 1;
 const ENOENT: i64 = 2;
 const ESRCH: i64 = 3;
 const EIO: i64 = 5;
+const ENOEXEC: i64 = 8;
 const EBADF: i64 = 9;
+const ECHILD: i64 = 10;
 const EAGAIN: i64 = 11;
 const ENOMEM: i64 = 12;
 const EFAULT: i64 = 14;
@@ -180,6 +185,8 @@ pub fn handle(number: u64, args: &[u64; 6]) -> i64 {
         SYS_GETUID | SYS_GETGID | SYS_GETEUID | SYS_GETEGID => Ok(0),
         SYS_ARCH_PRCTL => arch_prctl(a0, a1),
         SYS_EXIT | SYS_EXIT_GROUP => exit(a0),
+        spawn::SYS_VENUS_SPAWN => spawn::spawn(a0, a1, a2),
+        SYS_WAIT4 => spawn::wait4(a0, a1, a2),
         SYS_CLOCK_GETTIME => time::clock_gettime(a0, a1),
         SYS_CLOCK_GETRES => time::clock_getres(a1),
         SYS_GETTIMEOFDAY => time::gettimeofday(a0, a1),

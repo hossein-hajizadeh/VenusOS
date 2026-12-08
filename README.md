@@ -60,7 +60,9 @@ The name is a tribute to my wife, Venus.
   or Esc the whole line, Ctrl+L clears the screen; programs get the same editing when they read
   a line, and Ctrl+D on an empty line is the end of their input), a
   current folder (`cd`, `pwd`, shown in the prompt), wildcards (`fs delete *.txt`) and programs
-  started by their name alone, looked up in a search path (`path`), with arguments (`fib 20`)
+  started by their name alone, looked up in a search path (`path`), with arguments (`fib 20`);
+  environment variables (`set`, `$NAME`) that programs get as their environment, and scripts
+  (text files of commands, with `$1`...), with `/etc/profile` run at start-up like AUTOEXEC.BAT
 - A runtime test framework that runs test suites inside the kernel (`utest`)
 - A trace/log system with levels and filters, printed to serial and console
 
@@ -122,11 +124,26 @@ The simplest way is to put it on the CD:
 
 A name typed in the shell that is not a shell command is a program. It is looked for in this
 order: the programs built into the kernel, the boot modules, then the folders of the search path,
-`/apps:/media/cdrom0/apps:/media/cdrom1/apps` (`path` shows or changes it), as `<name>` and then
-`<name>.elf`. The file is read only when the program starts. A word with a `/` is a path to any
+`/apps:/media/cdrom0/apps:/media/cdrom1/apps` (the `PATH` variable; `path` shows or changes it),
+as `<name>`, `<name>.elf` and then `<name>.sh`. The file is read only when the program starts. A word with a `/` is a path to any
 ELF file: `./hello.elf`, `/media/cdrom/apps/fib.elf`. The words after the name are the program's
 arguments (`argv`), and it starts in the shell's current folder. `app list` shows every program
 found and where; `app run <name>` does the same as the name alone.
+
+### Variables and scripts
+
+```
+set                          # every variable: HOME, PATH, PWD (the current folder) ...
+set GREETING=hello there     # also: export; set GREETING= or unset GREETING removes it
+echo $GREETING from $PWD     # $NAME and ${NAME} are put in before the command runs; \$ is a $
+greet Venus                  # runs the script /media/cdrom/apps/greet.sh
+```
+
+Every program gets the variables as its environment (`getenv("PATH")` in C). A file found by name
+that is not an ELF program is a script: one command per line, `#` for comments, `$1` to `$9` for
+its arguments, `$0` for its name and `$*` for all of them. When the shell starts it runs
+`/etc/profile` from the disk, or else the one on the CD (`cd_files/etc/profile`). There is no
+`if`, `goto` or loop yet.
 
 A program can also be loaded by GRUB as a Multiboot2 module (`MODULE_APPS` in the `Makefile` and a
 `module2 /boot/apps/<name>.elf <name>` line in `boot/grub.cfg`). GRUB puts it in memory next to the
@@ -238,7 +255,7 @@ What a C program gets:
 - **System**: `uname` says VenusOS.
 - **Memory**: `brk` for the heap and anonymous `mmap`/`munmap`, which is what `malloc` uses.
 - **Memory protection**: `mprotect` (glibc makes part of its data read-only after start-up).
-- **Start and end**: the Linux start-up stack (`argc`, `argv`, the auxiliary vector), every
+- **Start and end**: the Linux start-up stack (`argc`, `argv`, the environment, the auxiliary vector), every
   register zero at entry, `arch_prctl` for the thread pointer, `exit`/`exit_group`.
 - **The rest glibc asks for**: `getrandom`, `prlimit64`, `futex` (one thread, so nothing ever waits),
   `rt_sigaction`/`rt_sigprocmask` (accepted, but no signal ever comes), `kill`/`tgkill` to itself
@@ -248,6 +265,14 @@ What a C program gets:
 Any other call returns `-ENOSYS` (libc reports "Function not implemented") and is written to the
 log, so it is easy to see what a program is missing. There is no `fork`/`exec`, no threads, no
 signals and no dynamic linking: the program has to be static.
+
+**Starting other programs.** Instead of `fork` and `execve`, VenusOS has one call that starts a
+program (`syscall(1000, path, argv, envp)`, `kernel_core/syscall/linux/spawn.rs`), and
+`c_apps/venus/spawn.c`, linked into every C program, builds the standard `posix_spawn` and
+`posix_spawnp` (which searches `PATH`) on it. `waitpid`/`wait` are the Linux `wait4` and work as
+usual (`WIFEXITED`, `WEXITSTATUS`). The child starts in the caller's current folder with the
+terminal as fd 0, 1 and 2; the file actions and attributes of `posix_spawn` are ignored.
+`c_menu` uses it: a menu of the programs in `PATH` that starts the one picked and waits for it.
 
 The SSE and x87 registers that C code uses for `double` and friends are saved and restored for
 each user task on a task switch (`fxsave`/`fxrstor`, `arch/x86_64/fpu.rs`); the kernel itself is
@@ -259,7 +284,7 @@ The C programs on the apps CD: `c_hello` (printf and argv), `c_files` (keyboard 
 folder, `dup2` and `uname`), `c_clock` (the date, `sleep` and `usleep`), `c_bigfile` (many small writes, `lseek`, `O_APPEND`,
 `ftruncate` and a file that has to move on the disk), `c_snake` (a snake
 game: raw keyboard and cursor movement) and `c_keys` (shows what each key sends, then counts
-lines until Ctrl+D); and in C++, `cpp_hello`
+lines until Ctrl+D), `c_menu` (starts the other programs and waits for them); and in C++, `cpp_hello`
 (`std::cout`, `std::string`, `std::vector`, a class and `std::getline`).
 
 ## Running on real hardware

@@ -8,6 +8,7 @@ pub mod address_space;
 pub mod apps;
 pub mod bundled_apps;
 pub mod elf;
+mod family;
 pub mod types;
 pub mod user_processes_test;
 
@@ -16,6 +17,7 @@ pub use address_space::{
     AddressSpace, AddressSpaceError, DEFAULT_USER_STACK_SIZE, DEFAULT_USER_STACK_TOP,
     USER_VIRT_BASE, USER_VIRT_END,
 };
+pub use family::{details, wait, wait_child, WaitError};
 pub use types::{ExitStatus, ProcessError, ProcessId, ProcessInfo, ProcessState};
 
 const MAX_PROCESSES: usize = 32;
@@ -85,21 +87,6 @@ pub fn kernel_process() -> ProcessHandle {
     let handle = create_process(AddressSpace::kernel()).expect("no slot for kernel process");
     KERNEL_PROCESS_ID.store(handle.id().raw(), Ordering::Release);
     handle
-}
-
-/// The name and starting folder of each user process: (pid, name, folder). Kept apart from
-/// `ProcessRecord`, which is `Copy` and so cannot hold a `String`.
-static DETAILS: IrqMutex<alloc::vec::Vec<(u16, alloc::string::String, alloc::string::String)>> =
-    IrqMutex::new(alloc::vec::Vec::new());
-
-/// A process's name (`argv[0]`) and the folder it started in (the shell's current folder
-/// then), for `/proc` and for the C programs' current folder.
-pub fn details(pid: u16) -> Option<(alloc::string::String, alloc::string::String)> {
-    DETAILS
-        .lock()
-        .iter()
-        .find(|(p, _, _)| *p == pid)
-        .map(|(_, name, cwd)| (name.clone(), cwd.clone()))
 }
 
 /// The ids of the processes that are running.
@@ -214,11 +201,12 @@ pub struct LoadedUserProcess {
 }
 
 /// Create a new user process by loading a 64-bit ELF image into a fresh address space.
-/// `args` become the program's `argv` (`args[0]` is its name); `cwd` is the folder it starts
-/// in.
+/// `args` become the program's `argv` (`args[0]` is its name), `env` its environment
+/// (`NAME=value` strings); `cwd` is the folder it starts in.
 pub fn create_user_process_from_elf(
     image: &[u8],
     args: &[&str],
+    env: &[&str],
     cwd: &str,
 ) -> Result<LoadedUserProcess, ProcessError> {
     use crate::kernel_core::execution::{initial_stack, load_elf_image, ElfLoadError};
@@ -236,15 +224,21 @@ pub fn create_user_process_from_elf(
     })?;
 
     // argc, argv, envp and the auxiliary vector, as a Linux program expects them.
-    let stack = initial_stack::build(&address_space, DEFAULT_USER_STACK_TOP, args, &load_info)
-        .map_err(|_| ProcessError::MapFailed)?;
+    let stack = initial_stack::build(
+        &address_space,
+        DEFAULT_USER_STACK_TOP,
+        args,
+        env,
+        &load_info,
+    )
+    .map_err(|_| ProcessError::MapFailed)?;
     let stack = VirtAddr::new(stack);
 
+    // The parent is whoever asks: the shell (the kernel process) or a program's `spawn`.
+    let parent = get_current_pid().unwrap_or(0);
     let handle = create_process(address_space)?;
     let name = args.first().copied().unwrap_or("?");
-    DETAILS
-        .lock()
-        .push((handle.id().raw(), name.into(), cwd.into()));
+    family::started(handle.id().raw(), parent, name, cwd);
     set_user_entry(handle.id(), load_info.entry, stack, load_info.end)
         .map_err(|_| ProcessError::ProcessNotFound)?;
     Ok(LoadedUserProcess {
@@ -255,13 +249,14 @@ pub fn create_user_process_from_elf(
 }
 
 /// Spawn a task that loads the ELF into user mode and begins execution (see
-/// [`create_user_process_from_elf`] for `args` and `cwd`).
+/// [`create_user_process_from_elf`] for `args`, `env` and `cwd`).
 pub fn spawn_user_process_from_elf(
     image: &[u8],
     args: &[&str],
+    env: &[&str],
     cwd: &str,
 ) -> Result<(ProcessHandle, TaskId), ProcessError> {
-    let loaded = create_user_process_from_elf(image, args, cwd)?;
+    let loaded = create_user_process_from_elf(image, args, env, cwd)?;
     match scheduler::spawn_user(user_process_entry, loaded.handle) {
         Ok(task_id) => {
             crate::trace_info!(
@@ -380,9 +375,6 @@ pub fn process_exit(exit_code: i32) -> ! {
 fn cleanup_process_resources(process_id: ProcessId) {
     // Files a C program left open (their data is already on the disk).
     crate::kernel_core::syscall::linux::release_process(process_id.raw());
-    DETAILS
-        .lock()
-        .retain(|(pid, _, _)| *pid != process_id.raw());
 
     // Clean up address space
     if let Err(err) = cleanup_address_space(process_id) {
@@ -393,10 +385,11 @@ fn cleanup_process_resources(process_id: ProcessId) {
         );
     }
 
-    // Keep the exit code for `wait`, then free the slot: the table has a fixed size.
+    // Keep the exit code for the parent's `wait`, then free the slot: the table has a fixed
+    // size.
     if let Some(record) = lookup(process_id) {
-        remember_exit(
-            process_id,
+        family::ended(
+            process_id.raw(),
             record.exit_status.map(|status| status.0).unwrap_or(0),
         );
     }
@@ -480,33 +473,4 @@ pub fn kill_process(pid: u16) -> Result<(), ProcessError> {
         }
     }
     Err(ProcessError::ProcessNotFound)
-}
-
-/// Exit codes of the last processes that finished, for `wait`. A short list is enough: the
-/// shell waits for the one program it started.
-static EXIT_CODES: IrqMutex<[(u16, i32); 8]> = IrqMutex::new([(0, 0); 8]);
-
-fn remember_exit(id: ProcessId, code: i32) {
-    let mut codes = EXIT_CODES.lock();
-    codes.rotate_right(1);
-    codes[0] = (id.raw(), code);
-}
-
-/// True while the process is still in the process table.
-pub fn is_running(id: ProcessId) -> bool {
-    lookup(id).is_some()
-}
-
-/// Block the calling kernel thread until the process has exited, and return its exit code.
-/// Other threads keep running while we wait; when none of them can run, the idle task halts
-/// the CPU, so there is no `hlt` here (it would hold the prompt back until the next tick).
-pub fn wait(id: ProcessId) -> Option<i32> {
-    while is_running(id) {
-        scheduler::yield_now();
-    }
-    EXIT_CODES
-        .lock()
-        .iter()
-        .find(|(pid, _)| *pid == id.raw())
-        .map(|(_, code)| *code)
 }

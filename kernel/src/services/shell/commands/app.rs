@@ -7,8 +7,9 @@ use crate::{
         console::ConsoleClient,
         shell::{
             completion::complete_phrases,
-            cwd,
+            cwd, env,
             registry::{CommandHandler, CommandResult},
+            script,
         },
     },
 };
@@ -33,7 +34,7 @@ impl CommandHandler for AppCommand {
                     print_app_error(console, name, apps::AppError::UnknownName);
                 }
             }
-            ["install", what] => match apps::install(what, &cwd::current()) {
+            ["install", what] => match apps::install(what, &cwd::current(), &env::path()) {
                 Ok(path) => {
                     let name = fs::file_name(&path).trim_end_matches(".elf");
                     console.write_line(&format!("Installed to {} (run it with: {})", path, name));
@@ -63,7 +64,7 @@ impl CommandHandler for AppCommand {
     fn complete(&self, line: &str) -> Option<String> {
         let mut phrases: Vec<String> = Vec::new();
         phrases.push(String::from("app list"));
-        for app in apps::list() {
+        for app in apps::list(&env::path()) {
             phrases.push(format!("app run {}", app.name));
         }
         let refs: Vec<&str> = phrases.iter().map(|s| s.as_str()).collect();
@@ -71,7 +72,7 @@ impl CommandHandler for AppCommand {
     }
 }
 
-/// `path`: show or set the folders where a program's name is looked for (`PATH` on Linux).
+/// `path`: show or set the folders where a program's name is looked for: the `PATH` variable.
 pub struct PathCommand;
 
 impl CommandHandler for PathCommand {
@@ -86,14 +87,14 @@ impl CommandHandler for PathCommand {
     fn execute(&self, args: &[&str], console: &ConsoleClient) -> CommandResult {
         match args {
             [] => {}
-            ["default"] => apps::set_search_path(apps::DEFAULT_PATH),
+            ["default"] => env::set("PATH", apps::DEFAULT_PATH),
             [dirs] => {
                 let dirs: Vec<String> = dirs.split(':').map(cwd::absolute).collect();
-                apps::set_search_path(&dirs.join(":"));
+                env::set("PATH", &dirs.join(":"));
             }
             _ => console.write_line("Usage: path [dir:dir:...] | path default"),
         }
-        console.write_line(&format!("PATH={}", apps::search_path()));
+        console.write_line(&format!("PATH={}", env::path()));
         Ok(())
     }
 }
@@ -118,7 +119,7 @@ impl CommandHandler for WelcomeAppCommand {
 
 fn list(console: &ConsoleClient) {
     console.write_line("NAME             SIZE          FROM");
-    for app in apps::list() {
+    for app in apps::list(&env::path()) {
         console.write_line(&format!(
             "{:<16} {:<13} {}",
             app.name,
@@ -129,11 +130,12 @@ fn list(console: &ConsoleClient) {
 }
 
 /// Start program `name` (a name in the search path, or a path) with `args` after it in its
-/// `argv`, in the shell's current folder, and wait for it to end. False if there is no program
-/// with that name.
+/// `argv`, in the shell's current folder and with the shell's environment, and wait for it to
+/// end. A file that is not an ELF program runs as a script. False if there is no program with
+/// that name.
 pub fn run_program(name: &str, args: &[&str], console: &ConsoleClient) -> bool {
     let cwd = cwd::current();
-    let image = match apps::load(name, &cwd) {
+    let image = match apps::load(name, &cwd, &env::path()) {
         Ok(image) => image,
         Err(apps::AppError::UnknownName) => return false,
         Err(err) => {
@@ -141,12 +143,18 @@ pub fn run_program(name: &str, args: &[&str], console: &ConsoleClient) -> bool {
             return true;
         }
     };
+    if !image.starts_with(ELF_MAGIC) {
+        script::run(&image, name, args, console);
+        return true;
+    }
     let mut argv: Vec<&str> = Vec::with_capacity(args.len() + 1);
     argv.push(name);
     argv.extend_from_slice(args);
+    let env = env::for_program();
+    let env: Vec<&str> = env.iter().map(String::as_str).collect();
     // The program runs in the foreground: the shell waits until it exits, so the keyboard
     // belongs to the program meanwhile and its output is not mixed with the prompt.
-    match process::spawn_user_process_from_elf(&image, &argv, &cwd) {
+    match process::spawn_user_process_from_elf(&image, &argv, &env, &cwd) {
         Ok((handle, _task)) => {
             drop(image);
             let code = process::wait(handle.id()).unwrap_or(0);
@@ -158,6 +166,9 @@ pub fn run_program(name: &str, args: &[&str], console: &ConsoleClient) -> bool {
     }
     true
 }
+
+/// The first four bytes of every ELF file.
+const ELF_MAGIC: &[u8] = &[0x7F, b'E', b'L', b'F'];
 
 fn print_app_error(console: &ConsoleClient, name: &str, err: apps::AppError) {
     match err {

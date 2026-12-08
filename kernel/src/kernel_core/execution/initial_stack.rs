@@ -7,10 +7,10 @@
 //! ```text
 //! rsp ->  argc
 //!         argv[0] ... argv[argc - 1], 0
-//!         envp[0] ... , 0              (no environment: just the 0)
+//!         envp[0] ... envp[n - 1], 0   ("NAME=value" strings)
 //!         auxv: (type, value) pairs, ending with (AT_NULL, 0)
 //!         padding
-//!         the argument strings and 16 bytes for AT_RANDOM
+//!         the argument and environment strings and 16 bytes for AT_RANDOM
 //! top ->  (end of the stack)
 //! ```
 //!
@@ -34,20 +34,22 @@ const AT_RANDOM: u64 = 25;
 const PAGE_SIZE: u64 = 4096;
 
 /// Write the initial stack below `top` in `space` and return the stack pointer the program
-/// starts with. `args` become `argv`; by convention `args[0]` is the program name.
+/// starts with. `args` become `argv` (by convention `args[0]` is the program name) and `env`
+/// the environment, which C's `getenv` reads.
 pub fn build(
     space: &AddressSpace,
     top: u64,
     args: &[&str],
+    env: &[&str],
     program: &ElfLoadResult,
 ) -> Result<u64, AddressSpaceError> {
-    // The strings go at the top: the arguments, each ending in a 0 byte, then 16 bytes for
-    // AT_RANDOM.
+    // The strings go at the top: the arguments and the environment, each ending in a 0 byte,
+    // then 16 bytes for AT_RANDOM.
     let mut strings: Vec<u8> = Vec::new();
-    let mut arg_offsets: Vec<usize> = Vec::new();
-    for arg in args {
-        arg_offsets.push(strings.len());
-        strings.extend_from_slice(arg.as_bytes());
+    let mut offsets: Vec<usize> = Vec::new();
+    for text in args.iter().chain(env) {
+        offsets.push(strings.len());
+        strings.extend_from_slice(text.as_bytes());
         strings.push(0);
     }
     let random_offset = strings.len();
@@ -59,11 +61,15 @@ pub fn build(
     // The table of 8-byte words that rsp points to.
     let mut words: Vec<u64> = Vec::new();
     words.push(args.len() as u64);
-    for offset in &arg_offsets {
+    let (arg_offsets, env_offsets) = offsets.split_at(args.len());
+    for offset in arg_offsets {
         words.push(strings_at + *offset as u64);
     }
     words.push(0); // end of argv
-    words.push(0); // end of envp (no environment)
+    for offset in env_offsets {
+        words.push(strings_at + *offset as u64);
+    }
+    words.push(0); // end of envp
     let mut aux = |kind: u64, value: u64| {
         words.push(kind);
         words.push(value);
