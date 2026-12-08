@@ -30,6 +30,8 @@ const STATUS_BSY: u8 = 0x80;
 pub const SECTOR_SIZE: usize = 512;
 
 static DEVICE_READY: AtomicBool = AtomicBool::new(false);
+/// The disk is the master on the primary IDE channel.
+const PRIMARY_CHANNEL: usize = 0;
 static TOTAL_SECTORS: AtomicU32 = AtomicU32::new(0);
 
 #[derive(Debug)]
@@ -93,6 +95,7 @@ pub fn read_sector(lba: u32, buffer: &mut [u8]) -> Result<(), DiskError> {
     if !DEVICE_READY.load(Ordering::Acquire) {
         return Err(DiskError::NotInitialized);
     }
+    let _channel = super::lock_channel(PRIMARY_CHANNEL);
     if buffer.len() < SECTOR_SIZE {
         return Err(DiskError::BufferTooSmall);
     }
@@ -118,6 +121,7 @@ pub fn write_sector(lba: u32, buffer: &[u8]) -> Result<(), DiskError> {
     if !DEVICE_READY.load(Ordering::Acquire) {
         return Err(DiskError::NotInitialized);
     }
+    let _channel = super::lock_channel(PRIMARY_CHANNEL);
     if buffer.len() < SECTOR_SIZE {
         return Err(DiskError::BufferTooSmall);
     }

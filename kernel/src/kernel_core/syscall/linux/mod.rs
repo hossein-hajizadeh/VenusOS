@@ -238,6 +238,15 @@ pub fn release_process(pid: u16) {
     memory::release_process(pid);
 }
 
+pub use files::{prepare_stdio, Stdio};
+
+/// Write to the current process's fd 1: the terminal, or a file or pipe the shell gave it.
+/// The console calls of `int 0x80` (the Rust programs without std) go through here, so `>` and
+/// `|` work for those programs too.
+pub fn write_stdout(bytes: &[u8]) {
+    let _ = files::write(1, bytes);
+}
+
 /// `read(fd, buf, count)`.
 fn read(fd: u64, buf: u64, count: u64) -> SysResult<i64> {
     let out = user::bytes_mut(buf, count.min(READ_MAX))?;

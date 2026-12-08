@@ -12,6 +12,10 @@
 //!
 //! An open folder is a list of names, which `getdents64` hands out (`readdir` in C).
 //!
+//! A descriptor can also be one end of a pipe (`kernel_core::pipe`). The shell starts a
+//! program with a file or a pipe as its fd 0, 1 or 2 instead of the terminal (`>`, `<`, `|`,
+//! see `prepare_stdio`); the program does not notice, it reads and writes as always.
+//!
 //! Paths are the one tree of `fs` (the disk at `/`, the CDs at `/media/cdromN`, `/dev`,
 //! `/proc`, `/tmp`). A path without a leading `/` starts at the process's current folder, which
 //! at first is the folder the shell was in when it started the program. Opening `/dev/tty` gives
@@ -19,7 +23,15 @@
 
 use alloc::{format, string::String, vec, vec::Vec};
 
-use crate::{fs, kernel_core::process, libs::utils::IrqMutex, trace_info};
+use crate::{
+    fs,
+    kernel_core::{
+        pipe::{self, PipeId},
+        process,
+    },
+    libs::utils::IrqMutex,
+    trace_info,
+};
 
 use super::{
     terminal,
@@ -65,6 +77,33 @@ enum Target {
     Terminal,
     /// An open file, by its slot in `ProcessFiles::files`.
     File(usize),
+    /// The end of a pipe that is read, or the end that is written.
+    PipeRead(PipeId),
+    PipeWrite(PipeId),
+}
+
+/// What a new program gets as its fd 0, 1 or 2 (`prepare_stdio`).
+#[derive(Clone)]
+pub enum Stdio {
+    Terminal,
+    /// A file, opened with these `open` flags (`Stdio::read_file`, `Stdio::append_file`).
+    File(String, u64),
+    PipeRead(PipeId),
+    PipeWrite(PipeId),
+}
+
+impl Stdio {
+    /// A file to read from (`program < file`).
+    pub fn read_file(path: &str) -> Self {
+        Stdio::File(String::from(path), O_RDONLY)
+    }
+
+    /// A file to write at the end of, made if needed (`program >> file`; for `>` the shell
+    /// empties it first). Appending means a program and the programs it starts all add to the
+    /// end, in the order they write.
+    pub fn append_file(path: &str) -> Self {
+        Stdio::File(String::from(path), O_WRONLY | O_CREAT | O_APPEND)
+    }
 }
 
 struct OpenFile {
@@ -106,9 +145,75 @@ struct ProcessFiles {
 
 static TABLES: IrqMutex<Vec<ProcessFiles>> = IrqMutex::new(Vec::new());
 
-/// Forget the open files of a process that ended. The data is already on the disk.
+/// Forget the open files of a process that ended. The data is already on the disk; the pipes
+/// it used have one reader or writer fewer.
 pub fn release_process(pid: u16) {
-    TABLES.lock().retain(|table| table.pid != pid);
+    let mut tables = TABLES.lock();
+    if let Some(index) = tables.iter().position(|table| table.pid == pid) {
+        let mut table = tables.remove(index);
+        for fd in 0..table.fds.len() {
+            let _ = close_in(&mut table, fd as u64);
+        }
+    }
+}
+
+/// Give process `pid`, before it starts, its fd 0, 1 and 2 and its current folder `cwd`.
+/// Without this a program starts with the terminal as all three.
+pub fn prepare_stdio(pid: u16, cwd: &str, stdio: [Stdio; 3]) -> SysResult<()> {
+    let mut table = ProcessFiles {
+        pid,
+        fds: [None; MAX_FDS as usize],
+        files: [const { None }; MAX_FILES],
+        users: [0; MAX_FILES],
+        cwd: String::from(cwd),
+    };
+    for (fd, what) in stdio.into_iter().enumerate() {
+        let target = match what {
+            Stdio::Terminal => Target::Terminal,
+            Stdio::PipeRead(id) => Target::PipeRead(id),
+            Stdio::PipeWrite(id) => Target::PipeWrite(id),
+            Stdio::File(path, flags) => {
+                let file = match open_file(path, flags) {
+                    Ok(file) => file,
+                    Err(err) => {
+                        release_table(table);
+                        return Err(err);
+                    }
+                };
+                let slot = table.files.iter().position(Option::is_none).ok_or(EMFILE)?;
+                table.files[slot] = Some(file);
+                Target::File(slot)
+            }
+        };
+        point_at(&mut table, fd, target);
+    }
+    let mut tables = TABLES.lock();
+    tables.retain(|old| old.pid != pid);
+    tables.push(table);
+    Ok(())
+}
+
+fn release_table(mut table: ProcessFiles) {
+    for fd in 0..table.fds.len() {
+        let _ = close_in(&mut table, fd as u64);
+    }
+}
+
+/// The current process's fd 0, 1 and 2, for a program it starts: it gets the same terminal,
+/// files and pipes. A closed one becomes the terminal.
+pub fn inherited_stdio() -> [Stdio; 3] {
+    let targets = with_table(|table| [table.fds[0], table.fds[1], table.fds[2]]);
+    targets.map(|target| match target {
+        None | Some(Target::Terminal) => Stdio::Terminal,
+        Some(Target::PipeRead(id)) => Stdio::PipeRead(id),
+        Some(Target::PipeWrite(id)) => Stdio::PipeWrite(id),
+        Some(Target::File(slot)) => with_table(|table| {
+            table.files[slot]
+                .as_ref()
+                .map(|file| Stdio::File(file.path.clone(), file.flags))
+                .unwrap_or(Stdio::Terminal)
+        }),
+    })
 }
 
 /// Run `f` on the current process's table, making one if needed. Never call the file system
@@ -171,7 +276,6 @@ fn with_file<R>(
 /// `open(path, flags)` and `openat(dirfd, path, flags)`.
 pub fn open_at(dirfd: u64, path: u64, flags: u64) -> SysResult<i64> {
     let path = path_at(dirfd, user::path(path)?)?;
-    let writable = flags & O_ACCMODE != O_RDONLY;
     if path == "/dev/tty" {
         return with_table(|table| {
             let fd = table.fds.iter().position(Option::is_none).ok_or(EMFILE)?;
@@ -180,6 +284,26 @@ pub fn open_at(dirfd: u64, path: u64, flags: u64) -> SysResult<i64> {
         });
     }
 
+    let file = open_file(path, flags)?;
+    with_table(|table| {
+        let fd = table.fds.iter().position(Option::is_none).ok_or(EMFILE)?;
+        let slot = table
+            .files
+            .iter()
+            .zip(table.users.iter())
+            .position(|(file, users)| file.is_none() && *users == 0);
+        let slot = slot.ok_or(EMFILE)?;
+        trace_info!("[LINUX] open {} as fd {}", file.path, fd);
+        table.files[slot] = Some(file);
+        table.users[slot] = 1;
+        table.fds[fd] = Some(Target::File(slot));
+        Ok(fd as i64)
+    })
+}
+
+/// Open the file or folder at absolute `path` with the `open` flags.
+fn open_file(path: String, flags: u64) -> SysResult<OpenFile> {
+    let writable = flags & O_ACCMODE != O_RDONLY;
     let mut names = None;
     let mut found = None;
     let mut kind = fs::Kind::Dir;
@@ -217,7 +341,7 @@ pub fn open_at(dirfd: u64, path: u64, flags: u64) -> SysResult<i64> {
         found = Some(file);
     }
 
-    let file = OpenFile {
+    Ok(OpenFile {
         path,
         file: found,
         pos: 0,
@@ -225,20 +349,6 @@ pub fn open_at(dirfd: u64, path: u64, flags: u64) -> SysResult<i64> {
         kind,
         read_only,
         names,
-    };
-    with_table(|table| {
-        let fd = table.fds.iter().position(Option::is_none).ok_or(EMFILE)?;
-        let slot = table
-            .files
-            .iter()
-            .zip(table.users.iter())
-            .position(|(file, users)| file.is_none() && *users == 0);
-        let slot = slot.ok_or(EMFILE)?;
-        trace_info!("[LINUX] open {} as fd {}", file.path, fd);
-        table.files[slot] = Some(file);
-        table.users[slot] = 1;
-        table.fds[fd] = Some(Target::File(slot));
-        Ok(fd as i64)
     })
 }
 
@@ -250,6 +360,8 @@ fn close_in(table: &mut ProcessFiles, fd: u64) -> SysResult<i64> {
     let entry = table.fds.get_mut(fd as usize).ok_or(EBADF)?;
     match entry.take().ok_or(EBADF)? {
         Target::Terminal => {}
+        Target::PipeRead(id) => pipe::close(id, false),
+        Target::PipeWrite(id) => pipe::close(id, true),
         Target::File(slot) => {
             table.users[slot] -= 1;
             if table.users[slot] == 0 {
@@ -296,8 +408,11 @@ pub fn dup2(old: u64, new: u64, is_dup3: bool) -> SysResult<i64> {
 }
 
 fn point_at(table: &mut ProcessFiles, fd: usize, target: Target) {
-    if let Target::File(slot) = target {
-        table.users[slot] += 1;
+    match target {
+        Target::Terminal => {}
+        Target::File(slot) => table.users[slot] += 1,
+        Target::PipeRead(id) => pipe::open(id, false),
+        Target::PipeWrite(id) => pipe::open(id, true),
     }
     table.fds[fd] = Some(target);
 }
@@ -306,8 +421,11 @@ fn point_at(table: &mut ProcessFiles, fd: usize, target: Target) {
 
 /// Read into `out`; returns how many bytes. 0 means the end of the file.
 pub fn read(fd: u64, out: &mut [u8]) -> SysResult<usize> {
-    if is_terminal(fd)? {
-        return Ok(terminal::read(out));
+    match target(fd)? {
+        Target::Terminal => return Ok(terminal::read(out)),
+        Target::PipeRead(id) => return Ok(pipe::read(id, out)),
+        Target::PipeWrite(_) => return Err(EBADF),
+        Target::File(_) => {}
     }
     with_file(fd, Err(EBADF), |file| {
         if file.names.is_some() {
@@ -324,10 +442,25 @@ pub fn read(fd: u64, out: &mut [u8]) -> SysResult<usize> {
 }
 
 /// Write `data`; returns how many bytes.
+///
+/// Writing to a pipe that nobody reads any more ends the program, as Linux's SIGPIPE does
+/// (exit code 141 = 128 + 13): in `program | head`, the first program stops once `head` has
+/// its lines.
 pub fn write(fd: u64, data: &[u8]) -> SysResult<usize> {
-    if is_terminal(fd)? {
-        terminal::write(data);
-        return Ok(data.len());
+    match target(fd)? {
+        Target::Terminal => {
+            terminal::write(data);
+            return Ok(data.len());
+        }
+        Target::PipeWrite(id) => {
+            if pipe::write(id, data).is_err() {
+                trace_info!("[LINUX] write to a pipe nobody reads: ending the program");
+                process::process_exit(141);
+            }
+            return Ok(data.len());
+        }
+        Target::PipeRead(_) => return Err(EBADF),
+        Target::File(_) => {}
     }
     with_file(fd, Err(EBADF), |file| {
         if file.names.is_some() {
@@ -402,11 +535,15 @@ pub fn fcntl(fd: u64, command: u64, arg: u64) -> SysResult<i64> {
 
 // FILE INFORMATION
 
+const S_IFIFO: u32 = 0o010000;
 const S_IFCHR: u32 = 0o020000;
 const S_IFDIR: u32 = 0o040000;
 const S_IFREG: u32 = 0o100000;
 
 pub fn fstat(fd: u64, stat: u64) -> SysResult<i64> {
+    if matches!(target(fd)?, Target::PipeRead(_) | Target::PipeWrite(_)) {
+        return write_stat(stat, S_IFIFO | 0o600, 0);
+    }
     let (mode, size) = with_file(fd, Ok((S_IFCHR | 0o620, 0)), |file| {
         let size = match &file.file {
             Some(contents) => contents.size().map_err(errno)?,

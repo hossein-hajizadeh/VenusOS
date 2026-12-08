@@ -214,6 +214,11 @@ pub fn current_fs_base() -> u64 {
     })
 }
 
+/// The number of the running task.
+pub fn current_task_id() -> Option<usize> {
+    interrupts::without_interrupts(|| unsafe { CURRENT_TASK })
+}
+
 /// Return the process handle associated with the currently running task.
 pub fn current_process_handle() -> Option<ProcessHandle> {
     interrupts::without_interrupts(|| unsafe {

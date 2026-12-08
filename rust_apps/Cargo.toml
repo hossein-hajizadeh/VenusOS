@@ -11,6 +11,8 @@ wasmi_wasi = "2.0.5"
 kibi = "0.3.3"
 # QuickJS, the JavaScript engine (MIT), for the `js` program.
 rquickjs = "0.15.0"
+# Terminal settings and size, for `more`.
+libc = "0.2"
 
 [workspace]
 

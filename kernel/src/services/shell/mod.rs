@@ -11,6 +11,8 @@ mod completion;
 pub mod cwd;
 mod env;
 mod glob;
+mod line;
+mod pipeline;
 mod registry;
 mod script;
 

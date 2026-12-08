@@ -14,6 +14,8 @@ pub enum ProcessError {
     MapFailed,
     InvalidImage,
     TaskLimitReached,
+    /// A file given as the program's input or output could not be opened.
+    StdioUnavailable,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

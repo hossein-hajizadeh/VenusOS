@@ -7,7 +7,10 @@ mod system;
 mod test;
 mod vars;
 
-pub use app::{run_program, AppCommand, PathCommand, WelcomeAppCommand};
+pub use app::{
+    default_stdio, finish, is_script, run_program, start_program, AppCommand, Launch, PathCommand,
+    WelcomeAppCommand,
+};
 pub use debug::DebugCommand;
 pub use fs::{CdCommand, FsCommand, PwdCommand};
 pub use rest::RestCommand;

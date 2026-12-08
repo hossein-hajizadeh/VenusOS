@@ -1,3 +1,3 @@
 # Run by the shell when it starts, like AUTOEXEC.BAT in DOS. This copy is on the CD;
 # one at /etc/profile on the disk is used instead (fs copy /media/cdrom/etc/profile /etc/).
-echo Type a program's name to run it (app list shows them), or system help.
+echo Type the name of a program to run it (app list shows them), or system help.

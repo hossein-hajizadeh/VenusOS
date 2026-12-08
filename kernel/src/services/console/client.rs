@@ -2,7 +2,10 @@ use crate::kernel_core::ipc::{
     ServiceError, ServiceHandle, ServiceMessage, ServiceResponse, ServiceResult,
 };
 
-use super::service::{service_handle, ConsoleOpcode};
+use super::{
+    capture,
+    service::{service_handle, ConsoleOpcode},
+};
 
 #[derive(Clone, Copy)]
 pub struct ConsoleClient {
@@ -27,19 +30,31 @@ impl ConsoleClient {
             .call(ServiceMessage::new(ConsoleOpcode::Blink.as_u16()));
     }
 
+    // write, write_line and writeline go into the task's capture instead of onto the screen
+    // when it has one (`capture.rs`); the rest always works on the screen.
+
     pub fn write(&self, text: &str) {
+        if capture::write(text) {
+            return;
+        }
         let _ = self
             .handle
             .call(ServiceMessage::new(ConsoleOpcode::Write.as_u16()).with_str(text));
     }
 
     pub fn write_line(&self, text: &str) {
+        if capture::write(&alloc::format!("{}\n", text)) {
+            return;
+        }
         let _ = self
             .handle
             .call(ServiceMessage::new(ConsoleOpcode::WriteLine.as_u16()).with_str(text));
     }
 
     pub fn writeline(&self, text: &str) {
+        if capture::write(&alloc::format!("{}\n", text)) {
+            return;
+        }
         let _ = self
             .handle
             .call(ServiceMessage::new(ConsoleOpcode::Writeline.as_u16()).with_str(text));

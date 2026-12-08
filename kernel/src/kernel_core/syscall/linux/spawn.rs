@@ -8,8 +8,9 @@
 //! pid = syscall(1000, path, argv, envp)    start `path` with these arguments and environment
 //! ```
 //!
-//! The new program starts in the caller's current folder, with the terminal as its fd 0, 1
-//! and 2, and runs at the same time as the caller. `c_apps/venus/spawn.c` builds the standard
+//! The new program starts in the caller's current folder, with the caller's fd 0, 1 and 2
+//! (the terminal, or the files and pipes the shell gave it), and runs at the same time as the
+//! caller. `c_apps/venus/spawn.c` builds the standard
 //! `posix_spawn` and `posix_spawnp` on it, so ordinary C code works unchanged.
 //!
 //! `wait4` (C's `wait` and `waitpid`) waits for a child to end and gives its exit status. The
@@ -48,12 +49,15 @@ pub fn spawn(path: u64, argv: u64, envp: u64) -> SysResult<i64> {
         arg_refs.push(fs::file_name(&path));
     }
     let env_refs: Vec<&str> = env.iter().map(String::as_str).collect();
-    let (handle, _task) = process::spawn_user_process_from_elf(&image, &arg_refs, &env_refs, &cwd)
-        .map_err(|err| match err {
-            process::ProcessError::InvalidImage => ENOEXEC,
-            process::ProcessError::FrameExhausted => ENOMEM,
-            _ => EAGAIN,
-        })?;
+    let stdio = Some(files::inherited_stdio());
+    let (handle, _task) = process::spawn_user_process_with_stdio(
+        &image, &arg_refs, &env_refs, &cwd, stdio,
+    )
+    .map_err(|err| match err {
+        process::ProcessError::InvalidImage => ENOEXEC,
+        process::ProcessError::FrameExhausted => ENOMEM,
+        _ => EAGAIN,
+    })?;
     trace_info!("[LINUX] spawn {} as pid {}", path, handle.id().raw());
     Ok(handle.id().raw() as i64)
 }

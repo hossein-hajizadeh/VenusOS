@@ -63,8 +63,9 @@ The name is a tribute to my wife, Venus.
   a line, and Ctrl+D on an empty line is the end of their input), a
   current folder (`cd`, `pwd`, shown in the prompt), wildcards (`fs delete *.txt`) and programs
   started by their name alone, looked up in a search path (`path`), with arguments (`fib 20`);
-  environment variables (`set`, `$NAME`) that programs get as their environment, and scripts
-  (text files of commands, with `$1`...), with `/etc/profile` run at start-up like AUTOEXEC.BAT
+  environment variables (`set`, `$NAME`) that programs get as their environment, quotes,
+  redirection and pipes (`>`, `>>`, `<`, `|`), and scripts (text files of commands, with
+  `$1`...), with `/etc/profile` run at start-up like AUTOEXEC.BAT
 - User programs in Rust (with or without the standard library), C, C++, WebAssembly (WASI) and
   JavaScript (QuickJS); a text editor, kibi
 - A runtime test framework that runs test suites inside the kernel (`utest`)
@@ -97,7 +98,8 @@ welcome_app/          user-space programs: `welcome` (embedded in the kernel), `
                       (a GRUB module) and `src/bin/fib.rs` (a file in /apps on the CD)
 c_apps/               C programs (musl libc) and C++ programs (g++, glibc), on the apps CD
 rust_apps/            Rust programs with the standard library (Linux/musl), on the apps CD:
-                      `wasm` (WebAssembly), `js` (JavaScript) and `kibi` (the editor)
+                      `wasm` (WebAssembly), `js` (JavaScript), `kibi` (the editor) and
+                      `grep`, `wc`, `sort`, `head`, `more` for pipes
 wasm_apps/            Rust programs built for WebAssembly (wasm32-wasip1), on the apps CD
 cd_files/             files copied onto the CD as they are (/etc/profile, sample scripts,
                       kibi's syntax colours)
@@ -152,7 +154,27 @@ Every program gets the variables as its environment (`getenv("PATH")` in C). A f
 that is not an ELF program is a script: one command per line, `#` for comments, `$1` to `$9` for
 its arguments, `$0` for its name and `$*` for all of them. When the shell starts it runs
 `/etc/profile` from the disk, or else the one on the CD (`cd_files/etc/profile`). There is no
-`if`, `goto` or loop yet.
+`if`, `goto` or loop; for anything more than a list of commands, write the script in JavaScript
+(see [JavaScript](#javascript)).
+
+### Redirection and pipes
+
+```
+echo hello > /tmp/a.txt                   # output to a file (emptied first); >> adds at the end
+wc < /tmp/a.txt                           # input from a file
+fs ls /apps | grep elf | wc -l            # one command's output is the next one's input
+fs ls /media/cdrom1/apps | sort -r | more # a screen at a time: space, Enter, q
+echo "a | b > c"                          # in quotes, | < > and spaces are plain text
+```
+
+The programs of a line start together, joined by kernel pipes (`kernel_core/pipe.rs`): each
+program's fd 1 is the next one's fd 0, a 64 KiB buffer in between. The programs do not know; they
+read and write fd 0 and 1 as always, and a program they start (`posix_spawn`) gets the same.
+When `head` has its lines and ends, the program writing to it ends too, as with Linux's SIGPIPE.
+The shell's own commands (`fs`, `echo`, ...) and scripts run inside the shell: their output is
+caught (`services/console/capture.rs`) and goes to the file or the next program, so they can
+come first in a line but not after a `|`. `grep`, `wc`, `sort`, `head` and `more` are small
+Rust programs in `rust_apps/`.
 
 A program can also be loaded by GRUB as a Multiboot2 module (`MODULE_APPS` in the `Makefile` and a
 `module2 /boot/apps/<name>.elf <name>` line in `boot/grub.cfg`). GRUB puts it in memory next to the

@@ -3,12 +3,33 @@
 
 use core::arch::asm;
 
+use spin::{Mutex, MutexGuard};
+
+use crate::kernel_core::scheduler;
+
 mod ata;
 pub mod atapi;
 
 pub use ata::{
     init, is_ready, read_sector, self_test, total_sectors, write_sector, DiskError, SECTOR_SIZE,
 };
+
+/// One command at a time on each IDE channel (0, the primary, has the disk; 1, the secondary,
+/// the CDs). Programs run side by side, and a pipe starts several at once: if one reads a CD
+/// while another loads a program from the other CD on the same channel, the two commands mix
+/// and each gets the other's data.
+static CHANNEL_LOCKS: [Mutex<()>; 2] = [const { Mutex::new(()) }; 2];
+
+/// Hold IDE channel `channel` until the guard is dropped. A task that finds it in use lets
+/// the others run meanwhile instead of spinning.
+fn lock_channel(channel: usize) -> MutexGuard<'static, ()> {
+    loop {
+        if let Some(guard) = CHANNEL_LOCKS[channel].try_lock() {
+            return guard;
+        }
+        scheduler::yield_now();
+    }
+}
 
 /// Read `buffer.len() / 2` 16-bit words from the data port `port` into `buffer`, with one
 /// `rep insw` instruction. A loop of single `in` instructions does the same, but in a virtual

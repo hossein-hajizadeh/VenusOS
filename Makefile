@@ -33,7 +33,7 @@ CPP_APP_FLAGS = -static-pie -O2 -Wall -s
 CPP_APP_ELFS = $(patsubst %,$(BUILD_DIR)/c_apps/%,$(CPP_APPS))
 # Rust programs with the standard library (rust_apps/src/bin/<name>.rs), built for Linux with
 # musl like the C programs (static and position-independent), and put on the apps CD.
-RUST_APPS    = rs_hello wasm kibi js
+RUST_APPS    = rs_hello wasm kibi js grep wc sort head more
 RUST_APPS_DIR = rust_apps/target/x86_64-unknown-linux-musl/release
 # WebAssembly programs (wasm_apps/src/bin/<name>.rs), built for wasm32-wasip1; `wasm` runs them.
 WASM_APPS    = wasm_hello wasm_files

@@ -13,6 +13,7 @@ pub mod types;
 pub mod user_processes_test;
 
 use crate::kernel_core::scheduler::{self, TaskId};
+use crate::kernel_core::syscall::linux::{self, Stdio};
 pub use address_space::{
     AddressSpace, AddressSpaceError, DEFAULT_USER_STACK_SIZE, DEFAULT_USER_STACK_TOP,
     USER_VIRT_BASE, USER_VIRT_END,
@@ -256,7 +257,25 @@ pub fn spawn_user_process_from_elf(
     env: &[&str],
     cwd: &str,
 ) -> Result<(ProcessHandle, TaskId), ProcessError> {
+    spawn_user_process_with_stdio(image, args, env, cwd, None)
+}
+
+/// Like `spawn_user_process_from_elf`, with `stdio` (if given) as the program's fd 0, 1 and 2
+/// instead of the terminal: files or pipes, set up before it runs its first instruction.
+pub fn spawn_user_process_with_stdio(
+    image: &[u8],
+    args: &[&str],
+    env: &[&str],
+    cwd: &str,
+    stdio: Option<[Stdio; 3]>,
+) -> Result<(ProcessHandle, TaskId), ProcessError> {
     let loaded = create_user_process_from_elf(image, args, env, cwd)?;
+    if let Some(stdio) = stdio {
+        if linux::prepare_stdio(loaded.handle.id().raw(), cwd, stdio).is_err() {
+            let _ = destroy_process(loaded.handle);
+            return Err(ProcessError::StdioUnavailable);
+        }
+    }
     match scheduler::spawn_user(user_process_entry, loaded.handle) {
         Ok(task_id) => {
             crate::trace_info!(

@@ -502,6 +502,7 @@ name = "rust_apps"
 version = "0.1.0"
 dependencies = [
  "kibi",
+ "libc",
  "rquickjs",
  "wasmi",
  "wasmi_wasi",

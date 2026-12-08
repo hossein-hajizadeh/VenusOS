@@ -1,3 +1,4 @@
+pub mod capture;
 mod client;
 mod console;
 mod input;

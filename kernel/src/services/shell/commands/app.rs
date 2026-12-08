@@ -2,9 +2,12 @@ use alloc::{format, string::String, vec::Vec};
 
 use crate::{
     fs,
-    kernel_core::process::{self, apps},
+    kernel_core::{
+        process::{self, apps},
+        syscall::linux::Stdio,
+    },
     services::{
-        console::ConsoleClient,
+        console::{capture, ConsoleClient},
         shell::{
             completion::complete_phrases,
             cwd, env,
@@ -129,80 +132,154 @@ fn list(console: &ConsoleClient) {
     }
 }
 
+/// What starting a command did.
+pub enum Launch {
+    /// A program started and runs now; `finish` waits for it.
+    Started(process::ProcessHandle),
+    /// It is over already: a script ran, or the program could not start (and the reason was
+    /// shown).
+    Done,
+    /// There is no program with that name.
+    NotFound,
+}
+
+/// What a program gets as its fd 0, 1 and 2 when the command line does not say: the terminal,
+/// except that its output goes where the shell's own output goes while that is caught (a
+/// script run with `> file` or `|`; see `console::capture`).
+pub fn default_stdio() -> [Stdio; 3] {
+    let output = match capture::current() {
+        Some(id) => Stdio::PipeWrite(id),
+        None => Stdio::Terminal,
+    };
+    [Stdio::Terminal, output, Stdio::Terminal]
+}
+
 /// Start program `name` (a name in the search path, or a path) with `args` after it in its
 /// `argv`, in the shell's current folder and with the shell's environment, and wait for it to
 /// end. A WebAssembly file runs with the `wasm` program, a `.js` file with the `js` program,
 /// and any other file that is not an ELF program runs as a script. False if there is no
 /// program with that name.
 pub fn run_program(name: &str, args: &[&str], console: &ConsoleClient) -> bool {
+    // The program runs in the foreground: the shell waits until it exits, so the keyboard
+    // belongs to the program meanwhile and its output is not mixed with the prompt.
+    match start_program(name, args, default_stdio(), console) {
+        Launch::Started(handle) => {
+            finish(name, handle, console);
+            true
+        }
+        Launch::Done => true,
+        Launch::NotFound => false,
+    }
+}
+
+/// Start program `name` like `run_program`, with `stdio` as its fd 0, 1 and 2, without waiting
+/// for it. A script runs to its end here.
+pub fn start_program(
+    name: &str,
+    args: &[&str],
+    stdio: [Stdio; 3],
+    console: &ConsoleClient,
+) -> Launch {
     let cwd = cwd::current();
     let image = match apps::load(name, &cwd, &env::path()) {
         Ok(image) => image,
-        Err(apps::AppError::UnknownName) => return false,
+        Err(apps::AppError::UnknownName) => return Launch::NotFound,
         Err(err) => {
             print_app_error(console, name, err);
-            return true;
+            return Launch::Done;
         }
     };
     if !image.starts_with(ELF_MAGIC) {
         let path = apps::path_of(name, &cwd, &env::path());
-        let runner = if image.starts_with(WASM_MAGIC) {
-            Some((WASM_RUNNER, "a WebAssembly program"))
-        } else if path
-            .as_deref()
-            .is_some_and(|path| path.ends_with(JS_SUFFIX))
-        {
-            Some((JS_RUNNER, "a JavaScript program"))
-        } else {
-            None
-        };
-        match (runner, path) {
+        return match (runner_for(&image, path.as_deref()), path) {
             (Some((runner, kind)), Some(path)) => {
                 drop(image);
-                run_with(runner, kind, name, &path, args, console);
+                start_with(runner, kind, name, &path, args, stdio, console)
             }
-            _ => script::run(&image, name, args, console),
-        }
-        return true;
+            _ => {
+                script::run(&image, name, args, console);
+                Launch::Done
+            }
+        };
     }
     let mut argv: Vec<&str> = Vec::with_capacity(args.len() + 1);
     argv.push(name);
     argv.extend_from_slice(args);
     let env = env::for_program();
     let env: Vec<&str> = env.iter().map(String::as_str).collect();
-    // The program runs in the foreground: the shell waits until it exits, so the keyboard
-    // belongs to the program meanwhile and its output is not mixed with the prompt.
-    match process::spawn_user_process_from_elf(&image, &argv, &env, &cwd) {
-        Ok((handle, _task)) => {
-            drop(image);
-            let code = process::wait(handle.id()).unwrap_or(0);
-            if code != 0 {
-                console.write_line(&format!("[APP] {} exited with code {}", name, code));
-            }
+    match process::spawn_user_process_with_stdio(&image, &argv, &env, &cwd, Some(stdio)) {
+        Ok((handle, _task)) => Launch::Started(handle),
+        Err(process::ProcessError::StdioUnavailable) => {
+            console.write_line(&format!(
+                "{}: cannot open the file after `<`, `>` or `>>`",
+                name
+            ));
+            Launch::Done
         }
-        Err(err) => console.write_line(&format!("[APP] failed to start {}: {:?}", name, err)),
+        Err(err) => {
+            console.write_line(&format!("[APP] failed to start {}: {:?}", name, err));
+            Launch::Done
+        }
     }
-    true
 }
 
-/// Run file `path` with the program `runner` that understands it (`wasm`, `js`), as
+/// Wait until a started program ends; say so if it failed.
+pub fn finish(name: &str, handle: process::ProcessHandle, console: &ConsoleClient) {
+    let code = process::wait(handle.id()).unwrap_or(0);
+    // 141: it stopped because the program after `|` stopped reading (linux::files::write).
+    if code != 0 && code != 141 {
+        console.write_line(&format!("[APP] {} exited with code {}", name, code));
+    }
+}
+
+/// True if `name` is a script: the shell runs it itself, line by line, so it cannot read what
+/// a `|` or `<` gives it.
+pub fn is_script(name: &str) -> bool {
+    let Some(path) = apps::path_of(name, &cwd::current(), &env::path()) else {
+        return false;
+    };
+    let mut head = [0u8; 4];
+    let n = fs::open(&path)
+        .and_then(|file| file.read_at(0, &mut head))
+        .unwrap_or(0);
+    !head[..n].starts_with(ELF_MAGIC) && runner_for(&head[..n], Some(&path)).is_none()
+}
+
+/// The program that runs a file that is not an ELF program (`wasm`, `js`), and what the file
+/// is, from its first bytes and its path.
+fn runner_for(image: &[u8], path: Option<&str>) -> Option<(&'static str, &'static str)> {
+    if image.starts_with(WASM_MAGIC) {
+        Some((WASM_RUNNER, "a WebAssembly program"))
+    } else if path.is_some_and(|path| path.ends_with(JS_SUFFIX)) {
+        Some((JS_RUNNER, "a JavaScript program"))
+    } else {
+        None
+    }
+}
+
+/// Start file `path` with the program `runner` that understands it, as
 /// `runner path args...`.
-fn run_with(
+fn start_with(
     runner: &str,
     kind: &str,
     name: &str,
     path: &str,
     args: &[&str],
+    stdio: [Stdio; 3],
     console: &ConsoleClient,
-) {
+) -> Launch {
     let mut runner_args: Vec<&str> = Vec::with_capacity(args.len() + 1);
     runner_args.push(path);
     runner_args.extend_from_slice(args);
-    if !run_program(runner, &runner_args, console) {
-        console.write_line(&format!(
-            "{}: {}, but there is no `{}` program to run it",
-            name, kind, runner
-        ));
+    match start_program(runner, &runner_args, stdio, console) {
+        Launch::NotFound => {
+            console.write_line(&format!(
+                "{}: {}, but there is no `{}` program to run it",
+                name, kind, runner
+            ));
+            Launch::Done
+        }
+        launch => launch,
     }
 }
 

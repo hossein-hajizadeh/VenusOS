@@ -13,15 +13,10 @@ pub fn write(args: &SyscallArgs, newline: bool) -> SyscallReturn {
         Err(err) => return SyscallReturn::error(err),
     };
 
-    let console = match helpers::console_client() {
-        Ok(client) => client,
-        Err(err) => return SyscallReturn::error(err),
-    };
-
+    // To fd 1 of the process, so that the shell's `>` and `|` work here too.
+    super::linux::write_stdout(text.as_bytes());
     if newline {
-        console.write_line(text);
-    } else {
-        console.write(text);
+        super::linux::write_stdout(b"\n");
     }
     SyscallReturn::value(len as u64)
 }

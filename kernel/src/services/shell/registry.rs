@@ -54,36 +54,48 @@ impl CommandRegistry {
     }
 
     /// Run one command line: the first word is a command, or else a program (a name looked up
-    /// in the search path, or a path). Variables (`$NAME`) are put in first, then wildcards in
-    /// the other words are expanded.
+    /// in the search path, or a path). Variables (`$NAME`) are put in first, then the line is
+    /// split into words (quotes, wildcards) and commands joined by `|` (see `line.rs`).
     pub fn execute(&self, command_line: &str, console: &ConsoleClient) -> bool {
         let command_line = super::env::expand(command_line);
-        let parts: Vec<&str> = command_line.split_whitespace().collect();
-        if parts.is_empty() {
-            return true;
-        }
-
-        let cmd_name = parts[0];
-        let words = super::glob::expand_all(&parts[1..]);
-        let args: Vec<&str> = words.iter().map(String::as_str).collect();
-        let args = args.as_slice();
-
-        if let Some(handler) = self.handlers.get(cmd_name) {
-            match handler.execute(args, console) {
-                Ok(()) => return true,
-                Err(err) => {
-                    console.write_line(&format!("Error: {}", err));
-                    return true;
-                }
+        let stages = match super::line::parse(&command_line) {
+            Ok(stages) => stages,
+            Err(err) => {
+                console.write_line(&format!("Error: {}", err));
+                return true;
             }
+        };
+        match stages.as_slice() {
+            [] => {}
+            [stage] if stage.input.is_none() && stage.output.is_none() => {
+                self.run_words(&stage.words, console)
+            }
+            _ => super::pipeline::run(self, &stages, console),
         }
-
-        if super::commands::run_program(cmd_name, args, console) {
-            return true;
-        }
-        console.write_line(&format!("Unknown command: {}", cmd_name));
-        console.write_line("Type 'system help' for available commands.");
         true
+    }
+
+    /// Run one command given as its words: a shell command, or else a program.
+    pub fn run_words(&self, words: &[String], console: &ConsoleClient) {
+        let Some((name, rest)) = words.split_first() else {
+            return;
+        };
+        let args: Vec<&str> = rest.iter().map(String::as_str).collect();
+        if let Some(handler) = self.handlers.get(name.as_str()) {
+            if let Err(err) = handler.execute(&args, console) {
+                console.write_line(&format!("Error: {}", err));
+            }
+            return;
+        }
+        if !super::commands::run_program(name, &args, console) {
+            console.write_line(&format!("Unknown command: {}", name));
+            console.write_line("Type 'system help' for available commands.");
+        }
+    }
+
+    /// True if `name` is one of the shell's own commands.
+    pub fn has_command(&self, name: &str) -> bool {
+        self.handlers.contains_key(name)
     }
 
     pub fn iter(&self) -> impl Iterator<Item = (&'static str, HandlerPtr)> + '_ {

@@ -104,6 +104,7 @@ pub fn read_sectors(drive: usize, lba: u32, buffer: &mut [u8]) -> Result<(), Dis
     if sectors == 0 || buffer.len() % CD_SECTOR_SIZE != 0 || sectors > MAX_SECTORS_PER_READ {
         return Err(DiskError::BufferTooSmall);
     }
+    let _busy = super::lock_channel(channel as usize);
     let channel = CHANNELS[channel as usize];
     let drive = position;
 
