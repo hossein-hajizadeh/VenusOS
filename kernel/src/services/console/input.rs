@@ -78,6 +78,15 @@ pub fn push_history(command: &str) {
     history::push(command);
 }
 
+/// The shell's earlier commands, oldest first.
+pub fn history_entries() -> alloc::vec::Vec<String> {
+    history::all()
+}
+
+pub fn clear_history() {
+    history::clear();
+}
+
 pub type CompletionHandler = fn(&str) -> Option<String>;
 
 pub fn register_completion(handler: CompletionHandler) {
@@ -484,6 +493,14 @@ mod history {
 
     pub fn entry(index: usize) -> Option<String> {
         storage().lock().entry(index)
+    }
+
+    pub fn all() -> alloc::vec::Vec<String> {
+        storage().lock().entries.iter().cloned().collect()
+    }
+
+    pub fn clear() {
+        storage().lock().entries.clear();
     }
 }
 

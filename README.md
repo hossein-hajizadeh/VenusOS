@@ -175,8 +175,8 @@ read and write fd 0 and 1 as always, and a program they start (`posix_spawn`) ge
 When `head` has its lines and ends, the program writing to it ends too, as with Linux's SIGPIPE.
 The shell's own commands (`fs`, `echo`, ...) and scripts run inside the shell: their output is
 caught (`services/console/capture.rs`) and goes to the file or the next program, so they can
-come first in a line but not after a `|`. `grep`, `wc`, `sort`, `head` and `more` are small
-Rust programs in `rust_apps/`.
+come first in a line but not after a `|`. `cat`, `grep`, `wc`, `sort`, `head` and `more` are
+small Rust programs in `rust_apps/`.
 
 A program can also be loaded by GRUB as a Multiboot2 module (`MODULE_APPS` in the `Makefile` and a
 `module2 /boot/apps/<name>.elf <name>` line in `boot/grub.cfg`). GRUB puts it in memory next to the
@@ -200,9 +200,14 @@ primes                                   # the copy on the disk is used first
 app remove primes
 ```
 
-The usual short names work too: `ls`, `cat`, `cp`, `mv`, `rm`, `mkdir` and `rmdir` are
-`fs ls`, `fs cat`, `fs copy`, `fs move`, `fs delete`, `fs mkdir` and `fs rmdir`, so
-`ls /media/cdrom1/apps | grep c_` works as on Unix.
+The usual short names work too: `ls`, `cp`, `mv`, `rm`, `mkdir` and `rmdir` are `fs ls`,
+`fs copy`, `fs move`, `fs delete`, `fs mkdir` and `fs rmdir`, so
+`ls /media/cdrom1/apps | grep c_` works as on Unix. `cat` is a program on the boot CD
+(`rust_apps/src/bin/cat.rs`), because it also reads its input: `echo hi | cat`, or
+`cat > notes.txt` to type a file, ending with Ctrl+D.
+
+`history` lists the commands typed so far, numbered; `!n` runs number n again, `!!` the last
+one and `!text` the last one that starts with `text`; `history -c` forgets them.
 
 ### A second CD with programs
 

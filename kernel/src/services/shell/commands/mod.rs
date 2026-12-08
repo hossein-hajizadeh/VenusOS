@@ -17,7 +17,7 @@ pub use rest::RestCommand;
 pub use runtime_testing::RuntimeTestingCommand;
 pub use system::SystemCommand;
 pub use test::TestCommand;
-pub use vars::{EchoCommand, SetCommand, UnsetCommand};
+pub use vars::{EchoCommand, HistoryCommand, SetCommand, UnsetCommand};
 
 use crate::services::shell::registry::CommandRegistry;
 
@@ -37,6 +37,7 @@ pub fn init_commands(registry: &mut CommandRegistry) {
     registry.register(SetCommand::new("export"));
     registry.register(UnsetCommand);
     registry.register(EchoCommand);
+    registry.register(HistoryCommand);
     registry.register(TestCommand);
     registry.register(RuntimeTestingCommand);
     registry.register(SystemCommand);

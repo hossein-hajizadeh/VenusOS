@@ -117,14 +117,49 @@ pub fn start() {
         if command.is_empty() {
             continue;
         }
+        let command = match history_command(command) {
+            Ok(Some(earlier)) => {
+                console.write_line(&earlier);
+                earlier
+            }
+            Ok(None) => String::from(command),
+            Err(()) => {
+                console.write_line(&alloc::format!(
+                    "{}: no such command in the history",
+                    command
+                ));
+                continue;
+            }
+        };
+        let command = command.as_str();
         trace_debug!("[SHELL] command: {} Start", command);
 
-        handle_command(command, &console);
         console::push_history(command);
+        handle_command(command, &console);
 
         trace_debug!("[SHELL] command: {} End", command);
         scheduler::maybe_yield();
     }
+}
+
+/// `!!` is the last command, `!n` number n of `history`, `!text` the last one that starts
+/// with `text`. `Ok(None)` if `line` is not one of these.
+fn history_command(line: &str) -> Result<Option<String>, ()> {
+    let Some(what) = line.strip_prefix('!') else {
+        return Ok(None);
+    };
+    if what.is_empty() || what.contains(char::is_whitespace) {
+        return Ok(None);
+    }
+    let entries = console::history_entries();
+    let found = if what == "!" {
+        entries.last()
+    } else if let Ok(number) = what.parse::<usize>() {
+        number.checked_sub(1).and_then(|index| entries.get(index))
+    } else {
+        entries.iter().rev().find(|entry| entry.starts_with(what))
+    };
+    found.cloned().map(Some).ok_or(())
 }
 
 fn complete_command_line(line: &str) -> Option<String> {

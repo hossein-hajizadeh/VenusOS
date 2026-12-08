@@ -1,7 +1,7 @@
 use alloc::{format, string::String};
 
 use crate::services::{
-    console::ConsoleClient,
+    console::{self, ConsoleClient},
     shell::{
         env,
         registry::{CommandHandler, CommandResult},
@@ -70,6 +70,32 @@ impl CommandHandler for UnsetCommand {
 }
 
 /// `echo text`: print a line (variables and wildcards are already expanded).
+/// `history`: the earlier commands, numbered for `!n`; `history -c` forgets them.
+pub struct HistoryCommand;
+
+impl CommandHandler for HistoryCommand {
+    fn name(&self) -> &'static str {
+        "history"
+    }
+
+    fn description(&self) -> &'static str {
+        "Earlier commands: history, !n runs number n, !! the last, history -c clears"
+    }
+
+    fn execute(&self, args: &[&str], console: &ConsoleClient) -> CommandResult {
+        match args {
+            [] => {
+                for (number, command) in console::history_entries().iter().enumerate() {
+                    console.write_line(&format!("{:4}  {}", number + 1, command));
+                }
+            }
+            ["-c"] => console::clear_history(),
+            _ => console.write_line("Usage: history, or history -c to clear it"),
+        }
+        Ok(())
+    }
+}
+
 pub struct EchoCommand;
 
 impl CommandHandler for EchoCommand {

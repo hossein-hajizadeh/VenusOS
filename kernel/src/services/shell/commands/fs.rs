@@ -174,9 +174,9 @@ impl CommandHandler for PwdCommand {
     }
 }
 
-/// Several files cannot go into one file: the last name must be a folder.
-/// The usual short names, as in Unix: `ls`, `cat`, `cp`, `mv`, `rm`, `mkdir` and `rmdir` are
-/// `fs ls`, `fs cat`, `fs copy` and so on.
+/// The usual short names, as in Unix: `ls`, `cp`, `mv`, `rm`, `mkdir` and `rmdir` are `fs ls`,
+/// `fs copy` and so on. `cat` is a program (`rust_apps/src/bin/cat.rs`), because it also reads
+/// stdin, which a built-in command cannot.
 pub struct FileShortcut {
     name: &'static str,
     fs_command: &'static str,
@@ -184,13 +184,12 @@ pub struct FileShortcut {
 }
 
 impl FileShortcut {
-    pub const ALL: [FileShortcut; 7] = [
+    pub const ALL: [FileShortcut; 6] = [
         FileShortcut::new(
             "ls",
             "ls",
             "ls [path...]           list folders (default: here)",
         ),
-        FileShortcut::new("cat", "cat", "cat <path...>          print text files"),
         FileShortcut::new("cp", "copy", "cp <from...> <to>      copy files"),
         FileShortcut::new("mv", "move", "mv <from...> <to>      move files"),
         FileShortcut::new("rm", "delete", "rm <path...>           delete files"),
@@ -235,6 +234,7 @@ impl CommandHandler for FileShortcut {
     }
 }
 
+/// Several files cannot go into one file: the last name must be a folder.
 fn many_into_file(from: &[&str], to: &str, console: &ConsoleClient) -> bool {
     if from.len() > 1 && !fs::is_dir(&cwd::absolute(to)) {
         console.write_line(&format!(

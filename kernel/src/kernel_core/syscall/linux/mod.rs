@@ -107,6 +107,9 @@ const SYS_DUP3: u64 = 292;
 const SYS_PRLIMIT64: u64 = 302;
 const SYS_GETRANDOM: u64 = 318;
 const SYS_RSEQ: u64 = 334;
+const SYS_SENDFILE: u64 = 40;
+const SYS_SPLICE: u64 = 275;
+const SYS_COPY_FILE_RANGE: u64 = 326;
 const SYS_FACCESSAT2: u64 = 439;
 
 // Error numbers (from the Linux <errno.h>).
@@ -217,6 +220,9 @@ pub fn handle(number: u64, args: &[u64; 6]) -> i64 {
         SYS_SET_ROBUST_LIST => Ok(0),
         // Restartable sequences, a speed-up for threads; glibc works on without it.
         SYS_RSEQ => Err(ENOSYS),
+        // Copying without going through the program; Rust's io::copy tries these first and
+        // reads and writes itself when they fail, so they fail without a warning.
+        SYS_SENDFILE | SYS_SPLICE | SYS_COPY_FILE_RANGE => Err(ENOSYS),
         _ => {
             trace_warn!(
                 "[LINUX] system call {} is not supported yet; returning -ENOSYS",

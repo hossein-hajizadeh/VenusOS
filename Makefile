@@ -35,6 +35,8 @@ CPP_APP_ELFS = $(patsubst %,$(BUILD_DIR)/c_apps/%,$(CPP_APPS))
 # musl like the C programs (static and position-independent), and put on the apps CD.
 RUST_APPS    = rs_hello wasm kibi js grep wc sort head more
 RUST_APPS_DIR = rust_apps/target/x86_64-unknown-linux-musl/release
+# Rust programs that go on the boot CD instead, so they are there without the apps CD.
+BOOT_RUST_APPS = cat
 # WebAssembly programs (wasm_apps/src/bin/<name>.rs), built for wasm32-wasip1; `wasm` runs them.
 WASM_APPS    = wasm_hello wasm_files
 WASM_APPS_DIR = wasm_apps/target/wasm32-wasip1/release
@@ -91,7 +93,7 @@ $(KERNEL_ELF): $(KERNEL_LIB) $(BOOT_OBJS) $(ENTRY_OBJS) $(LINKER_SCRIPT)
 	$(OBJCOPY) --strip-unneeded $(KERNEL_ELF)
 	$(OBJCOPY) --add-gnu-debuglink=$(KERNEL_DEBUG) $(KERNEL_ELF)
 
-iso: build $(KERNEL_ELF) $(TCC_ROOT)/apps/tcc.elf
+iso: build $(KERNEL_ELF) $(TCC_ROOT)/apps/tcc.elf rust-apps
 	rm -rf iso_root
 	mkdir -p iso_root/boot/grub
 	cp $(KERNEL_ELF) iso_root/boot/kernel.elf
@@ -99,6 +101,7 @@ iso: build $(KERNEL_ELF) $(TCC_ROOT)/apps/tcc.elf
 	for app in $(MODULE_APPS); do cp welcome_app/target/$(TARGET_TRIPLE)/release/$$app iso_root/boot/apps/$$app.elf; done
 	mkdir -p iso_root/apps
 	for app in $(CDROM_APPS); do cp welcome_app/target/$(TARGET_TRIPLE)/release/$$app iso_root/apps/$$app.elf; done
+	for app in $(BOOT_RUST_APPS); do cp $(RUST_APPS_DIR)/$$app iso_root/apps/$$app.elf; done
 	echo 'VenusOS CD. Programs in /media/cdrom/apps run by their name, e.g. fib' > iso_root/README.TXT
 	cp -r cd_files/. iso_root/
 	cp -r $(TCC_ROOT)/. iso_root/
