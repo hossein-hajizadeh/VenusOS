@@ -54,6 +54,10 @@ const SYS_SIGALTSTACK: u64 = 131;
 const SYS_IOCTL: u64 = 16;
 const SYS_READV: u64 = 19;
 const SYS_WRITEV: u64 = 20;
+const SYS_PREAD64: u64 = 17;
+const SYS_PWRITE64: u64 = 18;
+const SYS_PREADV: u64 = 295;
+const SYS_PWRITEV: u64 = 296;
 const SYS_ACCESS: u64 = 21;
 const SYS_SCHED_YIELD: u64 = 24;
 const SYS_MREMAP: u64 = 25;
@@ -151,6 +155,10 @@ pub fn handle(number: u64, args: &[u64; 6]) -> i64 {
         SYS_READV => readv(a0, a1, a2),
         SYS_WRITE => write(a0, a1, a2),
         SYS_WRITEV => writev(a0, a1, a2),
+        SYS_PREAD64 => pread(a0, a1, a2, a3),
+        SYS_PWRITE64 => pwrite(a0, a1, a2, a3),
+        SYS_PREADV => preadv(a0, a1, a2, a3),
+        SYS_PWRITEV => pwritev(a0, a1, a2, a3),
         SYS_OPEN => files::open_at(AT_FDCWD, a0, a1),
         SYS_OPENAT => files::open_at(a0, a1, a2),
         SYS_CLOSE => files::close(a0),
@@ -262,6 +270,27 @@ fn read(fd: u64, buf: u64, count: u64) -> SysResult<i64> {
 /// `readv(fd, iov, iovcnt)`: read into several buffers in turn. musl's stdio reads this way
 /// (the caller's buffer, then its own).
 fn readv(fd: u64, iov: u64, iovcnt: u64) -> SysResult<i64> {
+    read_scattered(iov, iovcnt, |data| files::read(fd, data))
+}
+
+/// `pread64(fd, buf, count, offset)`: read at `offset`; the file's position stays.
+fn pread(fd: u64, buf: u64, count: u64, offset: u64) -> SysResult<i64> {
+    let out = user::bytes_mut(buf, count.min(READ_MAX))?;
+    Ok(files::read_at(fd, offset, out)? as i64)
+}
+
+/// `preadv(fd, iov, iovcnt, offset)`: `readv` at `offset`. The WebAssembly runner's WASI
+/// files read this way.
+fn preadv(fd: u64, iov: u64, iovcnt: u64, offset: u64) -> SysResult<i64> {
+    read_scattered(iov, iovcnt, |data| files::read_at(fd, offset, data))
+}
+
+/// Read with `read` into one buffer as big as the `iovec`s together, then hand it out to them.
+fn read_scattered(
+    iov: u64,
+    iovcnt: u64,
+    read: impl FnOnce(&mut [u8]) -> SysResult<usize>,
+) -> SysResult<i64> {
     let buffers = user::iovecs(iov, iovcnt)?;
     let total: u64 = buffers
         .iter()
@@ -269,7 +298,7 @@ fn readv(fd: u64, iov: u64, iovcnt: u64) -> SysResult<i64> {
         .sum::<u64>()
         .min(READ_MAX);
     let mut data = vec![0u8; total as usize];
-    let n = files::read(fd, &mut data)?;
+    let n = read(&mut data)?;
     let mut done = 0usize;
     for (base, len) in buffers {
         if done == n {
@@ -290,11 +319,26 @@ fn write(fd: u64, buf: u64, count: u64) -> SysResult<i64> {
 /// `writev(fd, iov, iovcnt)`: write several buffers in one call. musl's printf uses it. The
 /// pieces are joined first, so a file is saved once.
 fn writev(fd: u64, iov: u64, iovcnt: u64) -> SysResult<i64> {
+    Ok(files::write(fd, &gathered(iov, iovcnt)?)? as i64)
+}
+
+/// `pwrite64(fd, buf, count, offset)`: write at `offset`; the file's position stays.
+fn pwrite(fd: u64, buf: u64, count: u64, offset: u64) -> SysResult<i64> {
+    Ok(files::write_at(fd, offset, user::bytes(buf, count)?)? as i64)
+}
+
+/// `pwritev(fd, iov, iovcnt, offset)`: `writev` at `offset`.
+fn pwritev(fd: u64, iov: u64, iovcnt: u64, offset: u64) -> SysResult<i64> {
+    Ok(files::write_at(fd, offset, &gathered(iov, iovcnt)?)? as i64)
+}
+
+/// The buffers of an `iovec` array, joined.
+fn gathered(iov: u64, iovcnt: u64) -> SysResult<alloc::vec::Vec<u8>> {
     let mut data = vec![];
     for (base, len) in user::iovecs(iov, iovcnt)? {
         data.extend_from_slice(user::bytes(base, len)?);
     }
-    Ok(files::write(fd, &data)? as i64)
+    Ok(data)
 }
 
 /// `ioctl(fd, request, arg)`: only for the terminal (see `terminal.rs`); a file is not one.

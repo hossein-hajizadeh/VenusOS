@@ -480,6 +480,44 @@ pub fn write(fd: u64, data: &[u8]) -> SysResult<usize> {
     })
 }
 
+/// Read at `offset` without moving the file's position (`pread`). Only a file has positions:
+/// a pipe or the terminal gives ESPIPE, as on Linux.
+pub fn read_at(fd: u64, offset: u64, out: &mut [u8]) -> SysResult<usize> {
+    match target(fd)? {
+        Target::File(_) => {}
+        _ => return Err(ESPIPE),
+    }
+    with_file(fd, Err(EBADF), |file| {
+        if file.names.is_some() {
+            return Err(EISDIR);
+        }
+        if !file.readable() {
+            return Err(EBADF);
+        }
+        let contents = file.file.as_ref().ok_or(EISDIR)?;
+        contents.read_at(offset, out).map_err(errno)
+    })
+}
+
+/// Write at `offset` without moving the file's position (`pwrite`).
+pub fn write_at(fd: u64, offset: u64, data: &[u8]) -> SysResult<usize> {
+    match target(fd)? {
+        Target::File(_) => {}
+        _ => return Err(ESPIPE),
+    }
+    with_file(fd, Err(EBADF), |file| {
+        if file.names.is_some() {
+            return Err(EISDIR);
+        }
+        if !file.writable() {
+            return Err(EBADF);
+        }
+        let contents = file.file.as_ref().ok_or(EISDIR)?;
+        contents.write_at(offset, data).map_err(errno)?;
+        Ok(data.len())
+    })
+}
+
 // POSITION AND FLAGS
 
 pub fn lseek(fd: u64, offset: i64, whence: u64) -> SysResult<i64> {

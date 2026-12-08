@@ -116,7 +116,8 @@ fn parse(ty: &ValType, text: &str) -> Result<Val, String> {
     })
 }
 
-/// The WASI side: arguments, environment, terminal, and `/` as the one folder it may use.
+/// The WASI side: arguments, environment, terminal, and the folders it may use: `/`, and the
+/// current folder as `.`, so that relative paths start there (as with `wasmtime --dir .`).
 fn wasi_context(args: &[String]) -> Result<WasiCtx, String> {
     let root = Dir::open_ambient_dir("/", ambient_authority()).map_err(|err| err.to_string())?;
     let mut builder = WasiCtxBuilder::new();
@@ -128,5 +129,14 @@ fn wasi_context(args: &[String]) -> Result<WasiCtx, String> {
         .map_err(|err| err.to_string())?
         .preopened_dir(root, "/")
         .map_err(|err| err.to_string())?;
+    if let Ok(cwd) = std::env::current_dir() {
+        if cwd != std::path::Path::new("/") {
+            let here =
+                Dir::open_ambient_dir(&cwd, ambient_authority()).map_err(|err| err.to_string())?;
+            builder
+                .preopened_dir(here, ".")
+                .map_err(|err| err.to_string())?;
+        }
+    }
     Ok(builder.build())
 }
