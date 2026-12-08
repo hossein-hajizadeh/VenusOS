@@ -6,7 +6,8 @@ use crate::{
     kernel_core::memory::mem,
     libs::{
         trace::{
-            clear_filters, dump_filtered, get_buffer_stats, set_filter_pattern, set_level, Level,
+            clear_filters, console_level, dump_filtered, get_buffer_stats, set_console_level,
+            set_filter_pattern, set_level, Level,
         },
         utils::parsing,
     },
@@ -35,6 +36,7 @@ impl CommandHandler for DebugCommand {
             console.write_line("  debug dump-memory <addr> <len>    - Dump memory contents");
             console.write_line("  debug trace stats                 - Show trace statistics");
             console.write_line("  debug trace level <level>         - Set trace level");
+            console.write_line("  debug trace console <level>       - Levels also shown on screen");
             console.write_line("  debug trace filter <pattern>      - Set trace filter");
             console.write_line("  debug trace clear                 - Clear trace filters");
             console.write_line("  debug trace recent [count]        - Show recent traces");
@@ -69,6 +71,11 @@ impl CommandHandler for DebugCommand {
             "debug trace level warn",
             "debug trace level info",
             "debug trace level debug",
+            "debug trace console",
+            "debug trace console error",
+            "debug trace console warn",
+            "debug trace console info",
+            "debug trace console debug",
             "debug trace filter",
             "debug trace clear",
             "debug trace recent",
@@ -127,19 +134,26 @@ impl DebugCommand {
                     return Ok(());
                 }
 
-                let level = match args[2] {
-                    "error" => Some(Level::Error),
-                    "warn" => Some(Level::Warn),
-                    "info" => Some(Level::Info),
-                    "debug" => Some(Level::Debug),
-                    _ => {
-                        console.write_line("Invalid level. Use: error, warn, info, debug");
-                        return Ok(());
-                    }
+                let Some(level) = Level::from_name(args[2]) else {
+                    console.write_line("Invalid level. Use: error, warn, info, debug");
+                    return Ok(());
                 };
-
-                set_level(level.unwrap());
+                set_level(level);
                 console.write_line(&format!("Trace level set to {}", args[2]));
+                Ok(())
+            }
+            "console" => {
+                if args.len() != 3 {
+                    console.write_line("Usage: debug trace console <error|warn|info|debug>");
+                    console.write_line("(all levels still go to the serial port)");
+                    return Ok(());
+                }
+                let Some(level) = Level::from_name(args[2]) else {
+                    console.write_line("Invalid level. Use: error, warn, info, debug");
+                    return Ok(());
+                };
+                set_console_level(level);
+                console.write_line(&format!("Screen shows {} and more serious", args[2]));
                 Ok(())
             }
             "filter" => {
@@ -553,6 +567,10 @@ fn show_trace_stats(console: &ConsoleClient) {
     console.write_line(&format!("Total log writes: {}", total_writes));
     console.write_line(&format!("Current entries: {}/256", current_count));
     console.write_line(&format!("Current log level: {}", level_name));
+    console.write_line(&format!(
+        "Shown on screen: {} and more serious",
+        console_level().as_str()
+    ));
     console.write_line(&format!(
         "Buffer utilization: {}%",
         (current_count * 100) / 256

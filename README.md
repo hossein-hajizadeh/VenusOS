@@ -69,7 +69,8 @@ The name is a tribute to my wife, Venus.
 - User programs in Rust (with or without the standard library), C, C++, WebAssembly (WASI) and
   JavaScript (QuickJS); a text editor, kibi, and a C compiler, TCC, that runs on VenusOS itself
 - A runtime test framework that runs test suites inside the kernel (`utest`)
-- A trace/log system with levels and filters, printed to serial and console
+- A trace/log system with levels and filters, printed to serial; only warnings and errors
+  also go on the screen (`debug trace console info` shows the rest there too)
 
 ## Source layout
 
@@ -198,6 +199,10 @@ app install fib                          # by name, if it is on a CD
 primes                                   # the copy on the disk is used first
 app remove primes
 ```
+
+The usual short names work too: `ls`, `cat`, `cp`, `mv`, `rm`, `mkdir` and `rmdir` are
+`fs ls`, `fs cat`, `fs copy`, `fs move`, `fs delete`, `fs mkdir` and `fs rmdir`, so
+`ls /media/cdrom1/apps | grep c_` works as on Unix.
 
 ### A second CD with programs
 

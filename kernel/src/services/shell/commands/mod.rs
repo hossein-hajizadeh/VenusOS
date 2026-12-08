@@ -12,7 +12,7 @@ pub use app::{
     WelcomeAppCommand,
 };
 pub use debug::DebugCommand;
-pub use fs::{CdCommand, FsCommand, PwdCommand};
+pub use fs::{CdCommand, FileShortcut, FsCommand, PwdCommand};
 pub use rest::RestCommand;
 pub use runtime_testing::RuntimeTestingCommand;
 pub use system::SystemCommand;
@@ -27,6 +27,9 @@ pub fn init_commands(registry: &mut CommandRegistry) {
     registry.register(WelcomeAppCommand);
     registry.register(DebugCommand);
     registry.register(FsCommand);
+    for shortcut in FileShortcut::ALL {
+        registry.register(shortcut);
+    }
     registry.register(CdCommand);
     registry.register(PwdCommand);
     registry.register(PathCommand);

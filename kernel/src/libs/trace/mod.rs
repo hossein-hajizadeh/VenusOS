@@ -48,6 +48,17 @@ impl Level {
         }
     }
 
+    /// The level named `error`, `warn`, `info` or `debug`.
+    pub fn from_name(name: &str) -> Option<Self> {
+        match name {
+            "error" => Some(Level::Error),
+            "warn" => Some(Level::Warn),
+            "info" => Some(Level::Info),
+            "debug" => Some(Level::Debug),
+            _ => None,
+        }
+    }
+
     pub fn from_u8(value: u8) -> Self {
         match value {
             0 => Level::Error,
@@ -61,6 +72,10 @@ impl Level {
 static LOG_LEVEL: AtomicU8 = AtomicU8::new(Level::Info as u8);
 static LOG_BUFFER: LogBuffer = LogBuffer::new();
 static CONSOLE_LOG_ENABLED: AtomicBool = AtomicBool::new(false);
+/// The most detailed level that is also shown on the screen; serial gets everything up to
+/// `LOG_LEVEL`. Errors and warnings only, so that starting a program does not fill the
+/// screen with the kernel's notes about it (`debug trace console info` shows them again).
+static CONSOLE_LEVEL: AtomicU8 = AtomicU8::new(Level::Warn as u8);
 
 /// Simple filter structure for log filtering
 struct LogFilter {
@@ -131,6 +146,14 @@ pub fn set_console_log_enabled(enabled: bool) {
     CONSOLE_LOG_ENABLED.store(enabled, Ordering::Relaxed);
 }
 
+pub fn set_console_level(level: Level) {
+    CONSOLE_LEVEL.store(level as u8, Ordering::Relaxed);
+}
+
+pub fn console_level() -> Level {
+    Level::from_u8(CONSOLE_LEVEL.load(Ordering::Relaxed))
+}
+
 fn enabled(level: Level) -> bool {
     level as u8 <= LOG_LEVEL.load(Ordering::Relaxed)
 }
@@ -143,7 +166,9 @@ pub fn log(level: Level, args: fmt::Arguments<'_>) {
     let mut message = FixedMessage::new();
     let _ = message.write_fmt(args);
     serial_log(level, message.as_str());
-    if CONSOLE_LOG_ENABLED.load(Ordering::Relaxed) {
+    if CONSOLE_LOG_ENABLED.load(Ordering::Relaxed)
+        && level as u8 <= CONSOLE_LEVEL.load(Ordering::Relaxed)
+    {
         console::write("[");
         console::write(level.as_str());
         console::write("] ");
