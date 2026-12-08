@@ -19,7 +19,7 @@ pub mod venusfs;
 pub mod vfs;
 
 /// Where the CD drives are mounted: `/media/cdrom0`, `/media/cdrom1`, ... and `/media/cdrom`
-/// for the first one.
+/// for the one VenusOS booted from.
 pub const MEDIA_DIR: &str = "/media";
 
 /// What can go wrong, the same for every file system.
@@ -96,17 +96,31 @@ pub fn init() {
     vfs::mount("/dev", "none", Arc::new(devfs::DevFs));
     vfs::mount("/proc", "none", Arc::new(procfs::ProcFs));
     vfs::mount("/tmp", "none", Arc::new(tmpfs::TmpFs::new()));
+    let mut cds = Vec::new();
     for drive in 0..atapi::drive_count() {
         let cd: Arc<dyn vfs::FileSystem> = Arc::new(iso9660::CdFs::new(drive));
-        let source = format!("cdrom{}", drive);
         vfs::mount(
             &format!("{}/cdrom{}", MEDIA_DIR, drive),
-            &source,
+            &format!("cdrom{}", drive),
             cd.clone(),
         );
-        if drive == 0 {
-            vfs::mount(&format!("{}/cdrom", MEDIA_DIR), &source, cd);
-        }
+        cds.push(cd);
+    }
+    // The boot CD is the one with the kernel on it. The drives are numbered in the order they
+    // are found, and which IDE slot holds which CD depends on the machine (in VMware the apps
+    // CD can come first), so drive 0 is only the fallback.
+    let boot = (0..cds.len())
+        .find(|drive| {
+            let kernel = format!("{}/cdrom{}/boot/kernel.elf", MEDIA_DIR, drive);
+            matches!(stat(&kernel), Ok(info) if info.kind == Kind::File)
+        })
+        .unwrap_or(0);
+    if let Some(cd) = cds.get(boot) {
+        vfs::mount(
+            &format!("{}/cdrom", MEDIA_DIR),
+            &format!("cdrom{}", boot),
+            cd.clone(),
+        );
     }
     for (source, point, kind) in vfs::mounts() {
         trace_info!("[FS] mounted {} ({}) at {}", source, kind, point);
