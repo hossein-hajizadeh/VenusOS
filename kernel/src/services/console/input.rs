@@ -188,6 +188,12 @@ impl Line<'_> {
 /// | PgUp, PgDn             | scroll the screen                            |
 /// | Up, Down, Tab, Ctrl+L  | (shell only) history, completion, clear      |
 fn read_into(prompt: &str, buffer: &mut [u8], interactive: bool) -> usize {
+    // On the serial port only: the shell or a program now waits for a line. A test that types
+    // into VenusOS waits for this instead of for a fixed time.
+    let _ = core::fmt::Write::write_str(
+        &mut crate::drivers::serial::logger(),
+        "[INPUT] waiting for a line\n",
+    );
     let mut line = Line {
         buffer,
         len: 0,
