@@ -90,8 +90,8 @@ pub fn start() {
     let mut buffer = [0u8; 256];
 
     loop {
-        console.write(&alloc::format!("venus:{}> ", cwd::current()));
-        let len = console.read_line("", &mut buffer);
+        let prompt = alloc::format!("venus:{}> ", cwd::current());
+        let len = console.read_line(&prompt, &mut buffer);
 
         if len == 0 {
             continue;

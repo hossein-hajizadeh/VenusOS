@@ -7,7 +7,8 @@ mod state;
 use crate::bootinfo::FramebufferInfo;
 pub use client::ConsoleClient;
 pub use input::{
-    discard_input, push_history, push_input_char, read_key, read_line_plain, register_completion,
+    discard_input, key, push_history, push_input_char, push_input_key, read_key, read_line_plain,
+    register_completion, scroll_page, LINE_END_OF_INPUT, LINE_INTERRUPTED,
 };
 pub use service::init;
 pub use state::invert_cell;

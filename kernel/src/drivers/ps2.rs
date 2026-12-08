@@ -15,7 +15,20 @@ const DATA_PORT: u16 = 0x60;
 const STATUS_PORT: u16 = 0x64;
 
 const STATUS_OUTPUT_FULL: u8 = 0x01;
+const STATUS_INPUT_FULL: u8 = 0x02;
 const STATUS_FROM_MOUSE: u8 = 0x20;
+
+/// Send a byte to the keyboard: the controller passes what is written to the data port on to
+/// it. Waits (a bounded time) until the controller can take the byte.
+pub fn send_to_keyboard(byte: u8) {
+    let mut status_port = Port::<u8>::new(STATUS_PORT);
+    for _ in 0..100_000 {
+        if unsafe { status_port.read() } & STATUS_INPUT_FULL == 0 {
+            break;
+        }
+    }
+    unsafe { Port::<u8>::new(DATA_PORT).write(byte) };
+}
 
 /// Called from both the keyboard and the mouse interrupt handler.
 pub fn handle_interrupt() {

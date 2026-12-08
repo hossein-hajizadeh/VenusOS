@@ -77,7 +77,6 @@ const TERMIOS_SIZE: usize = 4 * 4 + 1 + NCCS;
 const LINE_MAX: usize = 256;
 
 const KEY_CTRL_C: u8 = 0x03;
-const ESC: u8 = 0x1B;
 
 #[derive(Clone, Copy)]
 struct Settings {
@@ -190,11 +189,14 @@ fn read_line(out: &mut [u8], settings: &Settings) -> usize {
     if pending.is_empty() {
         let mut line = [0u8; LINE_MAX];
         let len = console::read_line_plain(&mut line);
-        if len == 1 && line[0] == KEY_CTRL_C {
+        if len == 1 && line[0] == console::LINE_INTERRUPTED {
             if settings.has(ISIG) {
                 interrupted();
             }
             pending.push(KEY_CTRL_C);
+        } else if len == 1 && line[0] == console::LINE_END_OF_INPUT {
+            // Ctrl+D on an empty line: this read returns 0, which a program takes as the end.
+            return 0;
         } else {
             pending.extend_from_slice(&line[..len]);
             pending.push(b'\n');
@@ -206,6 +208,22 @@ fn read_line(out: &mut [u8], settings: &Settings) -> usize {
     with_terminal(|terminal| terminal.pending = pending);
     n
 }
+
+/// What F1 to F12 send (the xterm sequences, which is what Linux programs expect).
+const FUNCTION_KEYS: [&[u8]; 12] = [
+    b"\x1bOP",
+    b"\x1bOQ",
+    b"\x1bOR",
+    b"\x1bOS",
+    b"\x1b[15~",
+    b"\x1b[17~",
+    b"\x1b[18~",
+    b"\x1b[19~",
+    b"\x1b[20~",
+    b"\x1b[21~",
+    b"\x1b[23~",
+    b"\x1b[24~",
+];
 
 /// Raw mode: keys as they come, as `VMIN` and `VTIME` say (see the table at the top). While
 /// it waits, the program sleeps one timer tick at a time, so other tasks run.
@@ -251,24 +269,33 @@ fn next_key(settings: &Settings) -> Option<u8> {
         return Some(byte);
     }
     let key = console::read_key()?;
-    if key == KEY_CTRL_C && settings.has(ISIG) {
+    if key == KEY_CTRL_C as u16 && settings.has(ISIG) {
         interrupted();
     }
-    // The codes the keyboard driver uses for the editing keys (drivers/keyboard/layout.rs).
+    let byte = key as u8;
     let sequence: &[u8] = match key {
-        0x11 => b"\x1b[A",  // up
-        0x14 => b"\x1b[B",  // down
-        0x06 => b"\x1b[C",  // right
-        0x02 => b"\x1b[D",  // left
-        0x01 => b"\x1b[H",  // Home
-        0x05 => b"\x1b[F",  // End
-        0x04 => b"\x1b[3~", // Delete
+        console::key::UP => b"\x1b[A",
+        console::key::DOWN => b"\x1b[B",
+        console::key::RIGHT => b"\x1b[C",
+        console::key::LEFT => b"\x1b[D",
+        console::key::HOME => b"\x1b[H",
+        console::key::END => b"\x1b[F",
+        console::key::INSERT => b"\x1b[2~",
+        console::key::DELETE => b"\x1b[3~",
+        console::key::PAGE_UP => b"\x1b[5~",
+        console::key::PAGE_DOWN => b"\x1b[6~",
+        k if k >= console::key::F1 && k < console::key::F1 + 12 => {
+            FUNCTION_KEYS[(k - console::key::F1) as usize]
+        }
+        k if k >= 0x100 => return None,
         // Enter sends CR; ICRNL (on unless the program clears it) turns it into LF.
-        b'\n' if settings.iflag & ICRNL == 0 => b"\r",
-        0x08 => b"\x7f", // Backspace sends DEL
-        _ => core::slice::from_ref(&key),
+        _ if byte == b'\n' && settings.iflag & ICRNL == 0 => b"\r",
+        _ if byte == 0x08 => b"\x7f", // Backspace sends DEL
+        _ => core::slice::from_ref(&byte),
     };
-    if settings.has(ECHO) && sequence[0] != ESC {
+    // Echo shows what can be seen: not escape sequences or other control codes.
+    let visible = !sequence[0].is_ascii_control() || b"\n\r\t\x7f".contains(&sequence[0]);
+    if settings.has(ECHO) && visible {
         write(sequence);
     }
     with_terminal(|terminal| terminal.pending.extend_from_slice(&sequence[1..]));

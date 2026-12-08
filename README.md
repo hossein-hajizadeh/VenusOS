@@ -49,10 +49,16 @@ The name is a tribute to my wife, Venus.
 - VGA text console and a linear framebuffer console with a bitmap font; it understands the
   ANSI escape sequences that move the cursor and clear the screen
 - Real-time clock (CMOS), read at boot for the date and time
-- PS/2 keyboard and mouse (with a cursor on the framebuffer; the mouse is switched off for now,
-  `MOUSE_ENABLED` in `drivers/mouse/mod.rs`), serial port (COM1)
-- An interactive shell with history, tab completion and line editing (Left/Right, Home/End,
-  Backspace and Delete anywhere in the line; programs get the same editing in `read_line`), a
+- PS/2 keyboard: Shift, Caps Lock and Num Lock (with their lights), Ctrl+letter, Esc, F1-F12,
+  the arrow and editing block and the keypad; a program in raw mode gets them as a Linux terminal
+  sends them (Ctrl+S is 19, F1 is `ESC O P`, Alt+x is Esc then x). Shift+PgUp/PgDn scroll the
+  screen back, Ctrl+Alt+Del restarts
+- PS/2 mouse (with a cursor on the framebuffer; switched off for now, `MOUSE_ENABLED` in
+  `drivers/mouse/mod.rs`), serial port (COM1)
+- An interactive shell with history, tab completion and line editing (Left/Right, Home/End or
+  Ctrl+A/E, Backspace and Delete anywhere in the line, Ctrl+W a word, Ctrl+K to the end, Ctrl+U
+  or Esc the whole line, Ctrl+L clears the screen; programs get the same editing when they read
+  a line, and Ctrl+D on an empty line is the end of their input), a
   current folder (`cd`, `pwd`, shown in the prompt), wildcards (`fs delete *.txt`) and programs
   started by their name alone, looked up in a search path (`path`), with arguments (`fib 20`)
 - A runtime test framework that runs test suites inside the kernel (`utest`)
@@ -251,8 +257,9 @@ The C programs on the apps CD: `c_hello` (printf and argv), `c_files` (keyboard 
 `c_memory` (malloc, realloc and a 4 MiB block), `c_float` (double and long double) and
 `c_names` (asks for a name and appends it to `/names.txt`), `c_dirs` (folders, the current
 folder, `dup2` and `uname`), `c_clock` (the date, `sleep` and `usleep`), `c_bigfile` (many small writes, `lseek`, `O_APPEND`,
-`ftruncate` and a file that has to move on the disk) and `c_snake` (a snake
-game: raw keyboard and cursor movement); and in C++, `cpp_hello`
+`ftruncate` and a file that has to move on the disk), `c_snake` (a snake
+game: raw keyboard and cursor movement) and `c_keys` (shows what each key sends, then counts
+lines until Ctrl+D); and in C++, `cpp_hello`
 (`std::cout`, `std::string`, `std::vector`, a class and `std::getline`).
 
 ## Running on real hardware

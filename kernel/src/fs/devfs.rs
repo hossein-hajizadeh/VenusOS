@@ -102,6 +102,9 @@ impl FileSystem for DevFs {
             Device::Tty => {
                 let mut line = [0u8; 256];
                 let len = console::read_line_plain(&mut line);
+                if len == 1 && line[0] == console::LINE_END_OF_INPUT {
+                    return Ok(0);
+                }
                 let mut text: Vec<u8> = line[..len].to_vec();
                 text.push(b'\n');
                 let n = text.len().min(out.len());

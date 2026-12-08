@@ -4,38 +4,74 @@ use core::sync::atomic::{AtomicBool, Ordering};
 
 use crate::services::console::state;
 
+/// What the input queue holds: a typed byte (0-255: characters, and the control codes of
+/// Ctrl+letter, Esc, Enter, Tab, Backspace), or one of these keys that type nothing.
+/// A program in raw mode gets them as the escape sequences a Linux terminal sends (see
+/// `kernel_core::syscall::linux::terminal`).
+pub mod key {
+    pub const UP: u16 = 0x100;
+    pub const DOWN: u16 = 0x101;
+    pub const LEFT: u16 = 0x102;
+    pub const RIGHT: u16 = 0x103;
+    pub const HOME: u16 = 0x104;
+    pub const END: u16 = 0x105;
+    pub const INSERT: u16 = 0x106;
+    pub const DELETE: u16 = 0x107;
+    pub const PAGE_UP: u16 = 0x108;
+    pub const PAGE_DOWN: u16 = 0x109;
+    /// F1 to F12 are `F1` to `F1 + 11`.
+    pub const F1: u16 = 0x110;
+}
+
+/// Ctrl+letter, as the keyboard sends it.
+const fn ctrl(letter: u8) -> u16 {
+    (letter - b'a' + 1) as u16
+}
+
+const CTRL_A: u16 = ctrl(b'a');
+const CTRL_C: u16 = ctrl(b'c');
+const CTRL_D: u16 = ctrl(b'd');
+const CTRL_E: u16 = ctrl(b'e');
+const CTRL_K: u16 = ctrl(b'k');
+const CTRL_L: u16 = ctrl(b'l');
+const CTRL_U: u16 = ctrl(b'u');
+const CTRL_W: u16 = ctrl(b'w');
+const ESC: u16 = 0x1B;
+const BACKSPACE: u16 = 0x08;
+const DEL: u16 = 0x7F;
+const ENTER: u16 = b'\n' as u16;
+const TAB: u16 = b'\t' as u16;
+
+/// What a line read returns, as a one-byte "line", when it ends without Enter.
+pub const LINE_INTERRUPTED: u8 = 0x03;
+pub const LINE_END_OF_INPUT: u8 = 0x04;
+
 const INPUT_QUEUE_SIZE: usize = 256;
-const HISTORY_UP: u8 = 0x11;
-const HISTORY_DOWN: u8 = 0x14;
-const TAB_KEY: u8 = b'\t';
-// Sent by the keyboard driver for the line editing keys (see drivers/keyboard/layout.rs).
-const KEY_HOME: u8 = 0x01;
-const KEY_LEFT: u8 = 0x02;
-const KEY_DELETE: u8 = 0x04;
-const KEY_END: u8 = 0x05;
-const KEY_RIGHT: u8 = 0x06;
 
 static INPUT_LOCK: AtomicBool = AtomicBool::new(false);
-static mut INPUT_BUFFER: [u8; INPUT_QUEUE_SIZE] = [0; INPUT_QUEUE_SIZE];
+static mut INPUT_BUFFER: [u16; INPUT_QUEUE_SIZE] = [0; INPUT_QUEUE_SIZE];
 static mut INPUT_HEAD: usize = 0;
 static mut INPUT_TAIL: usize = 0;
 
 // PUBLIC API
 
+/// A byte that arrived on the serial port: it goes in as typed.
 pub fn push_input_char(byte: u8) {
-    match byte {
-        0x12 => {
-            state::scroll_up_page();
-            return;
-        }
-        0x13 => {
-            state::scroll_down_page();
-            return;
-        }
-        _ => {}
-    }
+    input_enqueue(byte as u16);
+}
 
-    input_enqueue(byte);
+/// A key from the keyboard: a byte, or one of the codes in [`key`].
+pub fn push_input_key(key: u16) {
+    input_enqueue(key);
+}
+
+/// Scroll the screen back (`up`) or forward one page.
+pub fn scroll_page(up: bool) {
+    if up {
+        state::scroll_up_page();
+    } else {
+        state::scroll_down_page();
+    }
 }
 
 pub fn push_history(command: &str) {
@@ -53,21 +89,25 @@ pub fn clear_completion() {
     completion::clear();
 }
 
+/// Show `prompt` and read a line for the shell: with history (Up/Down), tab completion and
+/// Ctrl+L to clear the screen. See [`read_line_plain`] for the rest.
 pub fn read_line(prompt: &str, buffer: &mut [u8]) -> usize {
     state::write(prompt);
-    read_into(buffer, true)
+    read_into(prompt, buffer, true)
 }
 
 /// Read one line for a user program: echo and line editing work, but there is no shell
 /// history or tab completion. Returns the number of bytes stored (without the newline).
+///
+/// Ctrl+C gives the one-byte line [`LINE_INTERRUPTED`], and Ctrl+D on an empty line gives
+/// [`LINE_END_OF_INPUT`]; nothing typed can be those bytes.
 pub fn read_line_plain(buffer: &mut [u8]) -> usize {
-    read_into(buffer, false)
+    read_into("", buffer, false)
 }
 
 /// The next key typed, if one is waiting: no waiting, no echo, no line editing. For a program
-/// that reads single keys (a terminal in raw mode). The line editing keys come as the codes the
-/// keyboard driver gives them (see drivers/keyboard/layout.rs).
-pub fn read_key() -> Option<u8> {
+/// that reads single keys (a terminal in raw mode): a byte, or one of the codes in [`key`].
+pub fn read_key() -> Option<u16> {
     input_dequeue()
 }
 
@@ -78,69 +118,124 @@ pub fn discard_input() {
 
 // INTERNAL
 
-/// Read a line with simple editing. `len` is the length of the text, `pos` is where the cursor
-/// is in it. Left/Right/Home/End move the cursor; typing inserts at the cursor; Backspace and
-/// Delete remove the character before or under it.
-fn read_into(buffer: &mut [u8], interactive: bool) -> usize {
-    let mut len = 0usize;
-    let mut pos = 0usize;
+/// The line being typed, and where the cursor is in it.
+struct Line<'a> {
+    buffer: &'a mut [u8],
+    len: usize,
+    pos: usize,
+}
+
+impl Line<'_> {
+    /// Remove `count` characters before the cursor.
+    fn erase_before(&mut self, count: usize) {
+        let count = count.min(self.pos);
+        if count == 0 {
+            return;
+        }
+        self.buffer
+            .copy_within(self.pos..self.len, self.pos - count);
+        self.len -= count;
+        self.pos -= count;
+        move_left(count);
+        redraw_tail(self.buffer, self.pos, self.len, count);
+    }
+
+    /// Remove `count` characters from the cursor on.
+    fn erase_after(&mut self, count: usize) {
+        let count = count.min(self.len - self.pos);
+        if count == 0 {
+            return;
+        }
+        self.buffer
+            .copy_within(self.pos + count..self.len, self.pos);
+        self.len -= count;
+        redraw_tail(self.buffer, self.pos, self.len, count);
+    }
+
+    /// How many characters Ctrl+W removes: the spaces before the cursor, then the word.
+    fn word_before(&self) -> usize {
+        let text = &self.buffer[..self.pos];
+        let spaces = text.iter().rev().take_while(|b| **b == b' ').count();
+        let word = text[..self.pos - spaces]
+            .iter()
+            .rev()
+            .take_while(|b| **b != b' ')
+            .count();
+        spaces + word
+    }
+
+    fn move_to(&mut self, pos: usize) {
+        if pos < self.pos {
+            move_left(self.pos - pos);
+        } else {
+            move_right(pos - self.pos);
+        }
+        self.pos = pos;
+    }
+}
+
+/// Read a line with simple editing:
+///
+/// | key                    | does                                         |
+/// |------------------------|----------------------------------------------|
+/// | Left, Right            | move the cursor                              |
+/// | Home / Ctrl+A, End / Ctrl+E | go to the start or the end              |
+/// | Backspace, Delete      | remove the character before or under it      |
+/// | Ctrl+U, Esc            | remove the whole line                        |
+/// | Ctrl+K                 | remove from the cursor to the end            |
+/// | Ctrl+W                 | remove the word before the cursor            |
+/// | Ctrl+D                 | on an empty line: the end of the input       |
+/// | PgUp, PgDn             | scroll the screen                            |
+/// | Up, Down, Tab, Ctrl+L  | (shell only) history, completion, clear      |
+fn read_into(prompt: &str, buffer: &mut [u8], interactive: bool) -> usize {
+    let mut line = Line {
+        buffer,
+        len: 0,
+        pos: 0,
+    };
     let mut history_cursor: Option<usize> = None;
 
     loop {
         state::show_cursor();
-        let byte = read_char_blocking();
+        let key = read_key_blocking();
         state::hide_cursor();
-        match byte {
-            b'\n' => {
-                move_right(len - pos);
+        match key {
+            ENTER => {
+                move_right(line.len - line.pos);
                 state::write_byte(b'\n');
                 break;
             }
-            b'\x03' => {
-                move_right(len - pos);
-                buffer[0] = b'\x03';
+            CTRL_C => {
+                move_right(line.len - line.pos);
+                line.buffer[0] = LINE_INTERRUPTED;
                 state::write("^C\n");
                 return 1;
             }
-            b'\x08' | 0x7F => {
-                if pos > 0 {
-                    buffer.copy_within(pos..len, pos - 1);
-                    len -= 1;
-                    pos -= 1;
-                    history_cursor = None;
-                    move_left(1);
-                    redraw_tail(buffer, pos, len, 1);
-                }
+            CTRL_D if line.len == 0 && !interactive => {
+                line.buffer[0] = LINE_END_OF_INPUT;
+                return 1;
             }
-            KEY_DELETE => {
-                if pos < len {
-                    buffer.copy_within(pos + 1..len, pos);
-                    len -= 1;
-                    history_cursor = None;
-                    redraw_tail(buffer, pos, len, 1);
-                }
+            CTRL_D | key::DELETE => line.erase_after(1),
+            BACKSPACE | DEL => line.erase_before(1),
+            CTRL_W => line.erase_before(line.word_before()),
+            CTRL_K => line.erase_after(line.len - line.pos),
+            CTRL_U | ESC => {
+                line.move_to(line.len);
+                line.erase_before(line.len);
             }
-            KEY_LEFT => {
-                if pos > 0 {
-                    pos -= 1;
-                    move_left(1);
-                }
+            key::LEFT if line.pos > 0 => line.move_to(line.pos - 1),
+            key::RIGHT if line.pos < line.len => line.move_to(line.pos + 1),
+            key::HOME | CTRL_A => line.move_to(0),
+            key::END | CTRL_E => line.move_to(line.len),
+            key::PAGE_UP => state::scroll_up_page(),
+            key::PAGE_DOWN => state::scroll_down_page(),
+            CTRL_L if interactive => {
+                state::clear();
+                state::write(prompt);
+                redraw_tail(line.buffer, 0, line.len, 0);
+                move_right(line.pos);
             }
-            KEY_RIGHT => {
-                if pos < len {
-                    pos += 1;
-                    move_right(1);
-                }
-            }
-            KEY_HOME => {
-                move_left(pos);
-                pos = 0;
-            }
-            KEY_END => {
-                move_right(len - pos);
-                pos = len;
-            }
-            HISTORY_UP if interactive => {
+            key::UP if interactive => {
                 let history_len = history::len();
                 if history_len == 0 {
                     continue;
@@ -154,10 +249,10 @@ fn read_into(buffer: &mut [u8], interactive: bool) -> usize {
 
                 if let Some(entry) = history::entry(next_index) {
                     history_cursor = Some(next_index);
-                    replace_current_line(buffer, &mut len, &mut pos, &entry);
+                    replace_current_line(&mut line, &entry);
                 }
             }
-            HISTORY_DOWN if interactive => {
+            key::DOWN if interactive => {
                 let history_len = history::len();
                 if history_len == 0 {
                     continue;
@@ -171,55 +266,56 @@ fn read_into(buffer: &mut [u8], interactive: bool) -> usize {
                 history_cursor = next_cursor;
                 if let Some(idx) = history_cursor {
                     if let Some(entry) = history::entry(idx) {
-                        replace_current_line(buffer, &mut len, &mut pos, &entry);
+                        replace_current_line(&mut line, &entry);
                     }
                 } else {
-                    replace_current_line(buffer, &mut len, &mut pos, "");
+                    replace_current_line(&mut line, "");
                 }
             }
-            byte if byte.is_ascii() && !byte.is_ascii_control() => {
-                if len < buffer.len() {
-                    buffer.copy_within(pos..len, pos + 1);
-                    buffer[pos] = byte;
-                    len += 1;
-                    pos += 1;
-                    history_cursor = None;
-                    state::write_byte(byte);
-                    redraw_tail(buffer, pos, len, 0);
-                }
-            }
-            TAB_KEY if interactive => {
+            TAB if interactive => {
                 // Completion works on the whole line, so it only runs with the cursor at the end.
-                if pos != len {
+                if line.pos != line.len {
                     continue;
                 }
-                if let Ok(current) = core::str::from_utf8(&buffer[..len]) {
+                if let Ok(current) = core::str::from_utf8(&line.buffer[..line.len]) {
                     if let Some(replacement) = completion::complete(current) {
                         history_cursor = None;
-                        replace_current_line(buffer, &mut len, &mut pos, &replacement);
+                        replace_current_line(&mut line, &replacement);
                     }
+                }
+            }
+            key if key < 0x80 && !(key as u8).is_ascii_control() => {
+                let byte = key as u8;
+                if line.len < line.buffer.len() {
+                    line.buffer.copy_within(line.pos..line.len, line.pos + 1);
+                    line.buffer[line.pos] = byte;
+                    line.len += 1;
+                    line.pos += 1;
+                    history_cursor = None;
+                    state::write_byte(byte);
+                    redraw_tail(line.buffer, line.pos, line.len, 0);
                 }
             }
             _ => {}
         }
     }
 
-    len
+    line.len
 }
 
 /// Replace the whole line with `entry` and put the cursor at its end.
-fn replace_current_line(buffer: &mut [u8], len: &mut usize, pos: &mut usize, entry: &str) {
-    move_left(*pos);
-    let old_len = *len;
-    *len = 0;
-    for &byte in entry.as_bytes().iter().take(buffer.len()) {
-        buffer[*len] = byte;
-        *len += 1;
+fn replace_current_line(line: &mut Line, entry: &str) {
+    move_left(line.pos);
+    let old_len = line.len;
+    line.len = 0;
+    for &byte in entry.as_bytes().iter().take(line.buffer.len()) {
+        line.buffer[line.len] = byte;
+        line.len += 1;
         state::write_byte(byte);
     }
-    *pos = *len;
+    line.pos = line.len;
     // Blank out what is left of a longer old line.
-    let extra = old_len.saturating_sub(*len);
+    let extra = old_len.saturating_sub(line.len);
     for _ in 0..extra {
         state::write_byte(b' ');
     }
@@ -253,32 +349,32 @@ fn move_right(cells: usize) {
 /// Wait for the next key. This also runs inside a system call, where the CPU has turned
 /// interrupts off; they are switched on while waiting (otherwise the key could never arrive)
 /// and the previous state is restored afterwards.
-fn read_char_blocking() -> u8 {
+fn read_key_blocking() -> u16 {
     use x86_64::instructions::interrupts;
     let were_enabled = interrupts::are_enabled();
-    let byte = loop {
-        if let Some(b) = input_dequeue() {
-            break b;
+    let key = loop {
+        if let Some(key) = input_dequeue() {
+            break key;
         }
         interrupts::enable_and_hlt();
     };
     if !were_enabled {
         interrupts::disable();
     }
-    byte
+    key
 }
 
-fn input_enqueue(byte: u8) {
+fn input_enqueue(key: u16) {
     with_input_queue(|head, tail, buffer| {
         let next = (*head + 1) % INPUT_QUEUE_SIZE;
         if next != *tail {
-            buffer[*head] = byte;
+            buffer[*head] = key;
             *head = next;
         }
     });
 }
 
-fn input_dequeue() -> Option<u8> {
+fn input_dequeue() -> Option<u16> {
     let mut result = None;
     with_input_queue(|head, tail, buffer| {
         if *tail != *head {
@@ -293,7 +389,7 @@ fn input_dequeue() -> Option<u8> {
 /// (same reason as the console lock).
 fn with_input_queue<F>(f: F)
 where
-    F: FnOnce(&mut usize, &mut usize, &mut [u8; INPUT_QUEUE_SIZE]),
+    F: FnOnce(&mut usize, &mut usize, &mut [u16; INPUT_QUEUE_SIZE]),
 {
     x86_64::instructions::interrupts::without_interrupts(|| {
         while INPUT_LOCK
@@ -304,7 +400,11 @@ where
         }
 
         unsafe {
-            f(&mut INPUT_HEAD, &mut INPUT_TAIL, &mut INPUT_BUFFER);
+            f(
+                &mut *core::ptr::addr_of_mut!(INPUT_HEAD),
+                &mut *core::ptr::addr_of_mut!(INPUT_TAIL),
+                &mut *core::ptr::addr_of_mut!(INPUT_BUFFER),
+            );
         }
 
         INPUT_LOCK.store(false, Ordering::Release);
