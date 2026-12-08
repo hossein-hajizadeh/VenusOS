@@ -196,9 +196,14 @@ A program calls the kernel with `int 0x80`: the number in `rax`, arguments in `r
 | 13 | list folder | path, length, buffer, length | bytes; one name per line, folders end with `/` |
 | 20 | exit | exit code | does not return |
 | 21 | process id | | the id |
+| 22 | start a program | name or path, length, arguments, length | its process id; it runs alongside |
+| 23 | wait | process id | its exit code (0-255), once it has ended |
 
 File paths are the same as in the shell, so a program can read from `/media/cdrom/...`; CDs and
 `/proc` are read-only (error -30).
+
+A program started with 22 is found like in the shell (`fib`, `c_hello` or a path) and gets the
+default `PATH`; `launch.rs` starts three programs one after the other and waits for each.
 
 ## C and C++ programs
 

@@ -1,5 +1,5 @@
-//! File system calls. Paths work as in the shell: `/cdromN/...` is a CD (read-only), every
-//! other path is the disk.
+//! File system calls. Paths are the ones of the single file tree (`/media/cdrom/...` is the
+//! first CD, read-only).
 
 use alloc::format;
 
@@ -99,7 +99,7 @@ pub fn list(args: &SyscallArgs) -> SyscallReturn {
     SyscallReturn::value(len as u64)
 }
 
-fn map_fs_error(err: fs::Error) -> SyscallError {
+pub(super) fn map_fs_error(err: fs::Error) -> SyscallError {
     use fs::Error;
     match err {
         Error::ReadOnly => SyscallError::FsReadOnly,

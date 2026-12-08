@@ -34,7 +34,6 @@ use crate::{
 use files::AT_FDCWD;
 use user::SysResult;
 
-
 // Call numbers (from the Linux <asm/unistd_64.h>).
 const SYS_READ: u64 = 0;
 const SYS_WRITE: u64 = 1;
@@ -242,7 +241,11 @@ fn read(fd: u64, buf: u64, count: u64) -> SysResult<i64> {
 /// (the caller's buffer, then its own).
 fn readv(fd: u64, iov: u64, iovcnt: u64) -> SysResult<i64> {
     let buffers = user::iovecs(iov, iovcnt)?;
-    let total: u64 = buffers.iter().map(|(_, len)| *len).sum::<u64>().min(READ_MAX);
+    let total: u64 = buffers
+        .iter()
+        .map(|(_, len)| *len)
+        .sum::<u64>()
+        .min(READ_MAX);
     let mut data = vec![0u8; total as usize];
     let n = files::read(fd, &mut data)?;
     let mut done = 0usize;
@@ -311,5 +314,7 @@ fn exit(status: u64) -> SysResult<i64> {
 }
 
 fn current_pid() -> i64 {
-    process::get_current_pid().map(|pid| pid as i64).unwrap_or(0)
+    process::get_current_pid()
+        .map(|pid| pid as i64)
+        .unwrap_or(0)
 }

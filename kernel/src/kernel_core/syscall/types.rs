@@ -47,6 +47,8 @@ pub enum SyscallNumber {
     // Process syscalls
     ProcessExit = 20,
     ProcessGetPid = 21,
+    ProcessSpawn = 22,
+    ProcessWait = 23,
 }
 
 impl SyscallNumber {
@@ -62,6 +64,8 @@ impl SyscallNumber {
             x if x == Self::FsList as u64 => Some(Self::FsList),
             x if x == Self::ProcessExit as u64 => Some(Self::ProcessExit),
             x if x == Self::ProcessGetPid as u64 => Some(Self::ProcessGetPid),
+            x if x == Self::ProcessSpawn as u64 => Some(Self::ProcessSpawn),
+            x if x == Self::ProcessWait as u64 => Some(Self::ProcessWait),
             _ => None,
         }
     }
@@ -112,6 +116,9 @@ pub enum SyscallError {
     ProcessNotFound,
     #[allow(dead_code)] // error variant kept for completeness
     ProcessAlreadyExited,
+    ProcessNotProgram,
+    ProcessNoChild,
+    OutOfMemory,
 }
 
 impl SyscallError {
@@ -134,6 +141,9 @@ impl SyscallError {
             SyscallError::FsAlreadyExists => -17,
             SyscallError::ProcessNotFound => -3,
             SyscallError::ProcessAlreadyExited => -1,
+            SyscallError::ProcessNotProgram => -8,
+            SyscallError::ProcessNoChild => -10,
+            SyscallError::OutOfMemory => -12,
         };
         code as u64
     }

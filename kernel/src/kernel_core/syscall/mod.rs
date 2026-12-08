@@ -23,5 +23,7 @@ pub fn handle(args: &SyscallArgs) -> SyscallReturn {
         SyscallNumber::FsList => fs::list(args),
         SyscallNumber::ProcessExit => process::exit(args),
         SyscallNumber::ProcessGetPid => process::get_pid(args),
+        SyscallNumber::ProcessSpawn => process::spawn(args),
+        SyscallNumber::ProcessWait => process::wait(args),
     }
 }

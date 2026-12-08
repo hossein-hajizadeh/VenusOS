@@ -13,7 +13,7 @@ WELCOME_APP_ELF = welcome_app/target/$(TARGET_TRIPLE)/release/welcome_app
 # user programs that GRUB loads as Multiboot2 modules (see boot/grub.cfg)
 MODULE_APPS  = hello
 # user programs put on the CD in /apps; the kernel reads them when they are started
-CDROM_APPS   = fib notes
+CDROM_APPS   = fib notes launch
 # user programs for the separate apps CD (make apps-iso), to try a second CD drive
 APPS_CD_APPS = primes calc
 # C programs (c_apps/<name>.c), built with musl libc and also put on the apps CD. They are
