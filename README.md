@@ -67,7 +67,7 @@ The name is a tribute to my wife, Venus.
   redirection and pipes (`>`, `>>`, `<`, `|`), and scripts (text files of commands, with
   `$1`...), with `/etc/profile` run at start-up like AUTOEXEC.BAT
 - User programs in Rust (with or without the standard library), C, C++, WebAssembly (WASI) and
-  JavaScript (QuickJS); a text editor, kibi
+  JavaScript (QuickJS); a text editor, kibi, and a C compiler, TCC, that runs on VenusOS itself
 - A runtime test framework that runs test suites inside the kernel (`utest`)
 - A trace/log system with levels and filters, printed to serial and console
 
@@ -113,7 +113,8 @@ The kernel was developed on Linux. You need:
 - a C compiler for the assembly files (`cc`/`gcc` or `clang`), GNU `ld`, `llvm-objcopy`
 - `grub-mkrescue`, `grub-mkstandalone` and `xorriso` to create the ISO
 - QEMU to run it
-- `musl-gcc` (Debian/Ubuntu: `musl-tools`) for the C programs on the apps CD
+- `musl-gcc` (Debian/Ubuntu: `musl-tools`) for the C programs on the apps CD and for TCC
+- `git`, to fetch TCC's source the first time
 
 ```sh
 rustup toolchain install nightly-2025-12-20 --component rust-src
@@ -323,6 +324,28 @@ game: raw keyboard and cursor movement) and `c_keys` (shows what each key sends,
 lines until Ctrl+D), `c_menu` (starts the other programs and waits for them); and in C++, `cpp_hello`
 (`std::cout`, `std::string`, `std::vector`, a class and `std::getline`).
 
+### Compiling C on VenusOS itself
+
+The boot CD has [TCC](https://bellard.org/tcc/), the Tiny C Compiler, so C can be written,
+compiled and run without leaving VenusOS, as Turbo C did for DOS:
+
+```
+venus:/> tcc /media/cdrom/examples/hello.c -o /tmp/hello
+venus:/> /tmp/hello Venus
+```
+
+With `kibi` for editing, that is a whole C workflow on VenusOS. TCC is itself a static musl
+program, built like the other C programs; `make tcc` fetches its source at a fixed commit into
+`target/tinycc`. It is configured so that every path it uses is relative to its folder on the
+CD, `/media/cdrom/tcc`, which holds its own headers and `libtcc1.a` and musl's headers,
+`libc.a` and start-up files; and so that what it makes is static and linked at 0x8000400000,
+where VenusOS loads fixed-address programs.
+
+`tcc -run` (compile in memory and run at once) is not supported. A static TCC links the
+program with a second copy of `libc.a` inside its own process, and that copy is never set up,
+because musl's start-up code does not run for it; it would need TCC to hand the program its
+own C library instead.
+
 ## Rust programs with the standard library
 
 The Rust programs in `welcome_app/` are `no_std`: they talk to the kernel through its own
@@ -404,3 +427,6 @@ MIT, see [LICENSE](LICENSE).
 The framebuffer console uses the [Spleen](https://github.com/fcambus/spleen) 8x16 font by
 Frederic Cambus (BSD 2-Clause); its license text is kept in
 `kernel/src/drivers/display/font.rs`.
+
+The boot CD also carries TCC (LGPL 2.1, fetched and built from its own source) and musl's
+`libc.a` and headers (MIT).

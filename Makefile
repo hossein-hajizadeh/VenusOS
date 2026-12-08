@@ -38,6 +38,17 @@ RUST_APPS_DIR = rust_apps/target/x86_64-unknown-linux-musl/release
 # WebAssembly programs (wasm_apps/src/bin/<name>.rs), built for wasm32-wasip1; `wasm` runs them.
 WASM_APPS    = wasm_hello wasm_files
 WASM_APPS_DIR = wasm_apps/target/wasm32-wasip1/release
+# TCC, the Tiny C Compiler (LGPL), so C can be compiled on VenusOS itself. Its source is fetched
+# at a fixed commit and built with musl like the C programs. It goes on the boot CD with what it
+# needs in /tcc: its own headers and libtcc1.a, and musl's headers, libc.a and start-up files.
+# Every path it uses is relative to /media/cdrom/tcc, and what it makes is static and linked at
+# 0x8000400000, where VenusOS puts programs.
+TCC_REPO     = https://repo.or.cz/tinycc.git
+TCC_COMMIT   = 79ba9908
+TCC_SRC      = $(BUILD_DIR)/tinycc
+TCC_ROOT     = $(BUILD_DIR)/tcc_root
+MUSL_LIB    ?= /usr/lib/x86_64-linux-musl
+MUSL_INCLUDE ?= /usr/include/x86_64-linux-musl
 
 BOOT_SRCS    = kernel/src/boot/multiboot2_header.S \
                kernel/src/boot/long_mode.S
@@ -80,7 +91,7 @@ $(KERNEL_ELF): $(KERNEL_LIB) $(BOOT_OBJS) $(ENTRY_OBJS) $(LINKER_SCRIPT)
 	$(OBJCOPY) --strip-unneeded $(KERNEL_ELF)
 	$(OBJCOPY) --add-gnu-debuglink=$(KERNEL_DEBUG) $(KERNEL_ELF)
 
-iso: build $(KERNEL_ELF)
+iso: build $(KERNEL_ELF) $(TCC_ROOT)/apps/tcc.elf
 	rm -rf iso_root
 	mkdir -p iso_root/boot/grub
 	cp $(KERNEL_ELF) iso_root/boot/kernel.elf
@@ -90,6 +101,7 @@ iso: build $(KERNEL_ELF)
 	for app in $(CDROM_APPS); do cp welcome_app/target/$(TARGET_TRIPLE)/release/$$app iso_root/apps/$$app.elf; done
 	echo 'VenusOS CD. Programs in /media/cdrom/apps run by their name, e.g. fib' > iso_root/README.TXT
 	cp -r cd_files/. iso_root/
+	cp -r $(TCC_ROOT)/. iso_root/
 	cp boot/grub.cfg iso_root/boot/grub/grub.cfg
 	@command -v $(GRUB_MKSTANDALONE) >/dev/null || (echo "Missing $(GRUB_MKSTANDALONE) for UEFI boot; install grub-efi-amd64 (or equivalent)" && exit 1)
 	mkdir -p iso_root/EFI/BOOT
@@ -158,6 +170,25 @@ $(BUILD_DIR)/c_apps/%: c_apps/%.cpp
 	$(CXX) $(CPP_APP_FLAGS) -o $@ $<
 
 c-apps: $(C_APP_ELFS) $(CPP_APP_ELFS)
+
+tcc: $(TCC_ROOT)/apps/tcc.elf
+
+$(TCC_ROOT)/apps/tcc.elf:
+	@command -v $(MUSL_CC) >/dev/null || (echo "Missing $(MUSL_CC) for tcc; install musl-tools" && exit 1)
+	test -d $(TCC_SRC) || git clone -q $(TCC_REPO) $(TCC_SRC)
+	cd $(TCC_SRC) && git checkout -q $(TCC_COMMIT) && ./configure --cc=$(MUSL_CC) --config-musl \
+	  --extra-ldflags="-static-pie -s" --tccdir=/media/cdrom/tcc \
+	  --sysincludepaths="{B}/include:{B}/musl/include" --libpaths="{B}:{B}/musl/lib" \
+	  --crtprefix="{B}/musl/lib" --elfinterp=/none --tcc-switches="-static -Wl,-Ttext=0x8000400000" \
+	  --config-backtrace=no --config-bcheck=no
+	# libtcc1.a is compiled by the new tcc, which looks for headers where VenusOS has them.
+	$(MAKE) -C $(TCC_SRC) "XFLAGS-unx=-B$(abspath $(TCC_SRC)) -I$(MUSL_INCLUDE)"
+	rm -rf $(TCC_ROOT) && mkdir -p $(TCC_ROOT)/apps $(TCC_ROOT)/tcc/musl/lib
+	cp -r $(TCC_SRC)/include $(TCC_ROOT)/tcc/include
+	cp $(TCC_SRC)/libtcc1.a $(TCC_ROOT)/tcc/
+	cp -r $(MUSL_INCLUDE) $(TCC_ROOT)/tcc/musl/include
+	cp $(MUSL_LIB)/crt1.o $(MUSL_LIB)/crti.o $(MUSL_LIB)/crtn.o $(MUSL_LIB)/libc.a $(TCC_ROOT)/tcc/musl/lib/
+	cp $(TCC_SRC)/tcc $@
 
 rust-apps:
 	cd rust_apps && cargo build --release
