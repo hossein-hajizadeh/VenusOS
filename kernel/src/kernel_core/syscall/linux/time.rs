@@ -69,6 +69,23 @@ pub fn time(at: u64) -> SysResult<i64> {
 
 /// `nanosleep(length, remaining)`: what `sleep` and `usleep` call. Nothing interrupts a sleep
 /// here, so `remaining` is never needed.
+/// `times(buffer)`: the clock ticks (100 a second) since boot, which programs subtract to time
+/// something. VenusOS does not count the CPU time of each process, so the `struct tms` it fills
+/// is all 0.
+pub fn times(buffer: u64) -> SysResult<i64> {
+    if buffer != 0 {
+        user::bytes_mut(buffer, 32)?.fill(0);
+    }
+    Ok((timer::monotonic_time().as_millis() / 10) as i64)
+}
+
+/// `getrusage(who, usage)`: the resources a process used. Not counted (see `times`): all 0,
+/// which programs read as "too little to measure".
+pub fn getrusage(usage: u64) -> SysResult<i64> {
+    user::bytes_mut(usage, 144)?.fill(0);
+    Ok(0)
+}
+
 pub fn nanosleep(length: u64) -> SysResult<i64> {
     sleep_for(read_timespec(length)?);
     Ok(0)

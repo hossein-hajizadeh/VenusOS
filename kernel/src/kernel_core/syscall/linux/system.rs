@@ -7,11 +7,49 @@
 //! would need something VenusOS does not have, it says so with an error, as Linux would.
 
 use crate::{
-    kernel_core::process::{self, USER_STACK_LIMIT},
+    drivers::timer,
+    kernel_core::{
+        memory::frames,
+        process::{self, USER_STACK_LIMIT},
+    },
     trace_info, trace_warn,
 };
 
 use super::{user, user::SysResult, EAGAIN, EINVAL, ENOENT, ENOSYS, EPERM, ESRCH};
+
+/// `getppid()`: the process that started this one (the shell's programs have the shell's).
+pub fn getppid() -> SysResult<i64> {
+    let pid = process::get_current_pid().ok_or(ESRCH)?;
+    Ok(process::family::parent(pid).unwrap_or(0) as i64)
+}
+
+/// `sched_getaffinity(pid, size, mask)`: which CPUs the process may run on. VenusOS uses one,
+/// so the mask is CPU 0. Rust (`available_parallelism`), .NET and Go size their thread pools
+/// from this. Returns the size of the mask written, 8 bytes, as Linux does.
+pub fn sched_getaffinity(size: u64, mask: u64) -> SysResult<i64> {
+    if size < 8 {
+        return Err(EINVAL);
+    }
+    user::bytes_mut(mask, 8)?.copy_from_slice(&1u64.to_le_bytes());
+    Ok(8)
+}
+
+/// `sysinfo(info)`: uptime, memory and the number of processes, in a `struct sysinfo`
+/// (112 bytes). `free` prints it; .NET's garbage collector sizes itself by the memory.
+pub fn sysinfo(info: u64) -> SysResult<i64> {
+    let mut out = [0u8; 112];
+    let uptime = timer::monotonic_time().as_secs();
+    let total = frames::total_frames() * 4096;
+    let free = frames::remaining_frames() * 4096;
+    out[0..8].copy_from_slice(&uptime.to_le_bytes()); // uptime
+    out[32..40].copy_from_slice(&total.to_le_bytes()); // totalram
+    out[40..48].copy_from_slice(&free.to_le_bytes()); // freeram
+    let procs = process::family::running_count() as u16;
+    out[80..82].copy_from_slice(&procs.to_le_bytes()); // procs
+    out[104..108].copy_from_slice(&1u32.to_le_bytes()); // mem_unit: the sizes are in bytes
+    user::bytes_mut(info, 112)?.copy_from_slice(&out);
+    Ok(0)
+}
 
 /// `uname(buffer)`: the name of the system, as `uname -a` prints it. `struct utsname` is six
 /// strings of 65 bytes: system, computer, release, version, machine, domain.

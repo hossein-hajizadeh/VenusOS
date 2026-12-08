@@ -157,6 +157,16 @@ pub fn is_mount_point(path: &str) -> bool {
     MOUNTS.read().iter().any(|m| m.point == path)
 }
 
+/// The kind of file system that holds `path` ("venusfs", "iso9660", "tmpfs", ...).
+pub fn kind_of(path: &str) -> Option<&'static str> {
+    MOUNTS
+        .read()
+        .iter()
+        .filter(|m| is_under(path, &m.point))
+        .max_by_key(|m| m.point.len())
+        .map(|m| m.fs.kind())
+}
+
 /// The kind of file system mounted exactly at `path`, if any.
 pub fn kind_at(path: &str) -> Option<&'static str> {
     MOUNTS

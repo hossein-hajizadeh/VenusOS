@@ -579,17 +579,33 @@ const S_IFDIR: u32 = 0o040000;
 const S_IFREG: u32 = 0o100000;
 
 pub fn fstat(fd: u64, stat: u64) -> SysResult<i64> {
+    let (mode, size) = fd_mode_and_size(fd)?;
+    write_stat(stat, mode, size)
+}
+
+/// The `st_mode` and size of what `fd` is open on.
+fn fd_mode_and_size(fd: u64) -> SysResult<(u32, u64)> {
     if matches!(target(fd)?, Target::PipeRead(_) | Target::PipeWrite(_)) {
-        return write_stat(stat, S_IFIFO | 0o600, 0);
+        return Ok((S_IFIFO | 0o600, 0));
     }
-    let (mode, size) = with_file(fd, Ok((S_IFCHR | 0o620, 0)), |file| {
+    with_file(fd, Ok((S_IFCHR | 0o620, 0)), |file| {
         let size = match &file.file {
             Some(contents) => contents.size().map_err(errno)?,
             None => 0,
         };
         Ok((stat_mode(file.kind, file.read_only), size))
-    })?;
-    write_stat(stat, mode, size)
+    })
+}
+
+/// The `st_mode` and size of `path` (from `dirfd`), or of `dirfd` itself for an empty path
+/// with AT_EMPTY_PATH.
+fn mode_and_size_at(dirfd: u64, path: u64, flags: u64) -> SysResult<(u32, u64)> {
+    let raw = user::path(path)?;
+    if raw.is_empty() && flags & AT_EMPTY_PATH != 0 {
+        return fd_mode_and_size(dirfd);
+    }
+    let info = fs::stat(&path_at(dirfd, raw)?).map_err(errno)?;
+    Ok((stat_mode(info.kind, !info.writable), info.size))
 }
 
 /// The Linux `st_mode`: the kind of file and who may read and write it.
@@ -604,13 +620,98 @@ fn stat_mode(kind: fs::Kind, read_only: bool) -> u32 {
 
 /// `stat`, `lstat` and `newfstatat` (there are no links, so they are the same).
 pub fn stat_at(dirfd: u64, path: u64, stat: u64, flags: u64) -> SysResult<i64> {
+    let (mode, size) = mode_and_size_at(dirfd, path, flags)?;
+    write_stat(stat, mode, size)
+}
+
+/// `statx(dirfd, path, flags, mask, buffer)`: the newer `stat`, which Rust's standard library
+/// tries first. Fills a `struct statx` (256 bytes) with what `stat` gives; `stx_mask` says
+/// which fields those are, so a program asking for the times learns there are none.
+pub fn statx(dirfd: u64, path: u64, flags: u64, buffer: u64) -> SysResult<i64> {
+    const STATX_BASIC: u32 = 0x71f; // type, mode, nlink, uid, gid, ino, size, blocks
+    let (mode, size) = mode_and_size_at(dirfd, path, flags)?;
+    let mut st = [0u8; 256];
+    st[0..4].copy_from_slice(&STATX_BASIC.to_le_bytes()); // stx_mask
+    st[4..8].copy_from_slice(&512u32.to_le_bytes()); // stx_blksize
+    st[16..20].copy_from_slice(&1u32.to_le_bytes()); // stx_nlink
+    st[28..30].copy_from_slice(&(mode as u16).to_le_bytes()); // stx_mode
+    st[32..40].copy_from_slice(&1u64.to_le_bytes()); // stx_ino
+    st[40..48].copy_from_slice(&size.to_le_bytes()); // stx_size
+    st[48..56].copy_from_slice(&size.div_ceil(512).to_le_bytes()); // stx_blocks
+    user::bytes_mut(buffer, 256)?.copy_from_slice(&st);
+    Ok(0)
+}
+
+/// `statfs(path, buffer)`: the file system `path` is on, as `df` shows it.
+pub fn statfs(path: u64, buffer: u64) -> SysResult<i64> {
+    let path = path_at(AT_FDCWD, user::path(path)?)?;
+    fs::stat(&path).map_err(errno)?;
+    write_statfs(&path, buffer)
+}
+
+/// `fstatfs(fd, buffer)`: the same for an open file. The terminal and pipes are on no disk.
+pub fn fstatfs(fd: u64, buffer: u64) -> SysResult<i64> {
+    let path = with_file(fd, Ok(String::from("/dev")), |file| Ok(file.path.clone()))?;
+    write_statfs(&path, buffer)
+}
+
+/// Fill a Linux x86_64 `struct statfs` (120 bytes) for the file system that holds `path`.
+/// `f_type` is the number Linux uses for that kind; VenusFS has its own ("VENU").
+fn write_statfs(path: &str, addr: u64) -> SysResult<i64> {
+    const ST_RDONLY: u64 = 1;
+    let kind = crate::fs::vfs::kind_of(path).unwrap_or("");
+    // (type, block size, blocks, free blocks, read-only)
+    let (magic, block, total, free, read_only): (u64, u64, u64, u64, bool) = match kind {
+        "venusfs" => {
+            let (total, free) = crate::fs::venusfs::space().unwrap_or((0, 0));
+            (0x5645_4e55, 512, total, free, false)
+        }
+        // Files in /tmp live in memory: its size is the free memory.
+        "tmpfs" => {
+            let free = crate::kernel_core::memory::frames::remaining_frames();
+            let total = crate::kernel_core::memory::frames::total_frames();
+            (0x0102_1994, 4096, total, free, false)
+        }
+        "iso9660" => (0x9660, 2048, 0, 0, true),
+        "procfs" => (0x9fa0, 4096, 0, 0, true),
+        _ => (0x1373, 4096, 0, 0, false), // devfs
+    };
+    let mut st = [0u8; 120];
+    st[0..8].copy_from_slice(&magic.to_le_bytes()); // f_type
+    st[8..16].copy_from_slice(&block.to_le_bytes()); // f_bsize
+    st[16..24].copy_from_slice(&total.to_le_bytes()); // f_blocks
+    st[24..32].copy_from_slice(&free.to_le_bytes()); // f_bfree
+    st[32..40].copy_from_slice(&free.to_le_bytes()); // f_bavail
+    st[64..72].copy_from_slice(&255u64.to_le_bytes()); // f_namelen
+    st[72..80].copy_from_slice(&block.to_le_bytes()); // f_frsize
+    let flags = if read_only { ST_RDONLY } else { 0 };
+    st[80..88].copy_from_slice(&flags.to_le_bytes()); // f_flags
+    user::bytes_mut(addr, 120)?.copy_from_slice(&st);
+    Ok(0)
+}
+
+/// `chmod`, `chown`, `utimensat` and their kin on a path: VenusOS keeps no owners,
+/// permissions or times, so there is nothing to change; the file only has to exist. Programs
+/// that copy or unpack files call these after writing and stop if they fail.
+pub fn keep_nothing_at(dirfd: u64, path: u64) -> SysResult<i64> {
     let raw = user::path(path)?;
-    if raw.is_empty() && flags & AT_EMPTY_PATH != 0 {
-        return fstat(dirfd, stat);
+    fs::stat(&path_at(dirfd, raw)?).map_err(errno)?;
+    Ok(0)
+}
+
+/// The same for an open fd (`fchmod`, `fchown`): it only has to be open.
+pub fn keep_nothing_fd(fd: u64) -> SysResult<i64> {
+    target(fd)?;
+    Ok(0)
+}
+
+/// `utimensat(dirfd, path, times, flags)`: with no path it is `futimens` on `dirfd`.
+pub fn utimensat(dirfd: u64, path: u64) -> SysResult<i64> {
+    if path == 0 {
+        keep_nothing_fd(dirfd)
+    } else {
+        keep_nothing_at(dirfd, path)
     }
-    let path = path_at(dirfd, raw)?;
-    let info = fs::stat(&path).map_err(errno)?;
-    write_stat(stat, stat_mode(info.kind, !info.writable), info.size)
 }
 
 /// Fill a Linux x86_64 `struct stat` (144 bytes). Only the fields that mean something here

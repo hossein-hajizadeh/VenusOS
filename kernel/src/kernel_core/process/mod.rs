@@ -8,7 +8,7 @@ pub mod address_space;
 pub mod apps;
 pub mod bundled_apps;
 pub mod elf;
-mod family;
+pub mod family;
 pub mod types;
 pub mod user_processes_test;
 

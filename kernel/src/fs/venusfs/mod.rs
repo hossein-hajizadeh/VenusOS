@@ -47,6 +47,20 @@ pub use vfs::VenusFs;
 
 static MOUNTED_DEVICES: RwLock<Vec<FsVolumeContext>> = RwLock::new(Vec::new());
 
+/// The disk's size and its free space, in 512-byte sectors. Files are placed one after another
+/// and the space of a deleted one is not reused, so everything after the last placed file is
+/// free. A disk that is not formatted yet has no free space.
+pub fn space() -> Option<(u64, u64)> {
+    let mounted = MOUNTED_DEVICES.read();
+    let volume = mounted.first()?;
+    let total = volume.device.block_count() as u64;
+    if !volume.is_valid_format {
+        return Some((total, 0));
+    }
+    let used = volume.superblock.next_free_lba as u64;
+    Some((total, total.saturating_sub(used)))
+}
+
 pub fn init() {
     if mount::init().is_err() {
         return;

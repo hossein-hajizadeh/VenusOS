@@ -71,6 +71,21 @@ pub(super) fn ended(pid: u16, code: i32) {
 
 /// A running program's name (`argv[0]`) and the folder it started in, for `/proc` and for the
 /// C programs' current folder.
+/// The process that started `pid`, while `pid` runs.
+pub fn parent(pid: u16) -> Option<u16> {
+    FAMILY
+        .lock()
+        .running
+        .iter()
+        .find(|r| r.pid == pid)
+        .map(|r| r.parent)
+}
+
+/// How many user programs are running.
+pub fn running_count() -> usize {
+    FAMILY.lock().running.len()
+}
+
 pub fn details(pid: u16) -> Option<(String, String)> {
     FAMILY
         .lock()

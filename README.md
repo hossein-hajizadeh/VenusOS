@@ -283,13 +283,17 @@ What a C program gets:
   `D`, and `VMIN`/`VTIME` say whether `read` waits: enough for a game or an editor. The screen
   understands the escape sequences that move the cursor and clear (`ESC[row;colH`, `ESC[2J`,
   `ESC[K`, ...); `ioctl` gives the window size.
-- **Files**: `open`, `openat`, `read`, `write`, `lseek`, `close`, `fstat`, `stat`, `fcntl`,
-  `access`, `unlink`, `rename`, `truncate`/`ftruncate`, with the same paths as the shell. `read`
+- **Files**: `open`, `openat`, `read`, `write`, `lseek`, `close`, `fstat`, `stat`, `statx`,
+  `fcntl`, `access`, `unlink`, `rename`, `truncate`/`ftruncate`, `pread`/`pwrite` and
+  `preadv`/`pwritev` (at an offset, leaving the position), with the same paths as the shell. `read`
   and `write` go straight to the disk or the CD and touch only the sectors involved, so a write
   is on the disk when the call returns and a big file is never held in memory. `dup`/`dup2`
   give a second number for an open file, so `dup2(file, 1)` sends `printf` into the file.
   `/dev/null`, `/dev/zero` and `/dev/random` work as on Linux, and opening `/dev/tty` gives the
-  terminal.
+  terminal. VenusOS keeps no owners, permissions or file times, so `chmod`, `chown`,
+  `utimensat`, `umask` and their kin succeed without changing anything (programs that copy or
+  unpack files stop if they fail); `sync` has nothing to wait for. `statfs` gives a disk's
+  size and free space.
 - **Folders**: `opendir`/`readdir` (`getdents64`), `mkdir`, `rmdir`, and a current folder per
   process (`chdir`, `getcwd`) that relative paths start from; it starts as the shell's current
   folder. VenusFS has no folder entries (a
@@ -299,8 +303,12 @@ What a C program gets:
   clock (read at boot, taken as UTC); the other clocks count from boot. `sleep`, `usleep` and
   `nanosleep` block the program in the scheduler, in steps of the 10 ms timer tick.
   `sched_yield` gives the CPU to the next task.
-- **System**: `uname` says VenusOS.
+- **System**: `uname` says VenusOS; `sysinfo` gives the memory and the uptime, `getppid` the
+  process that started this one, and `sched_getaffinity` one CPU (runtimes size their thread
+  pools by it). `times` counts clock ticks since boot; the CPU time of each process is not
+  counted, so it and `getrusage` say 0.
 - **Memory**: `brk` for the heap and anonymous `mmap`/`munmap`, which is what `malloc` uses.
+  The stack grows as it is used, up to 8 MiB as on Linux.
 - **Memory protection**: `mprotect` (glibc makes part of its data read-only after start-up).
 - **Start and end**: the Linux start-up stack (`argc`, `argv`, the environment, the auxiliary vector), every
   register zero at entry, `arch_prctl` for the thread pointer, `exit`/`exit_group`.
@@ -342,6 +350,8 @@ compiled and run without leaving VenusOS, as Turbo C did for DOS:
 ```
 venus:/> tcc /media/cdrom/examples/hello.c -o /tmp/hello
 venus:/> /tmp/hello Venus
+venus:/> tcc /media/cdrom/examples/sysinfo.c -o /tmp/sysinfo
+venus:/> /tmp/sysinfo                 # memory, disks, CPUs, as a C program sees them
 ```
 
 With `kibi` for editing, that is a whole C workflow on VenusOS. TCC is itself a static musl

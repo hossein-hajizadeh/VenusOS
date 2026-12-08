@@ -115,6 +115,28 @@ const SYS_SENDFILE: u64 = 40;
 const SYS_SPLICE: u64 = 275;
 const SYS_COPY_FILE_RANGE: u64 = 326;
 const SYS_FACCESSAT2: u64 = 439;
+const SYS_UTIME: u64 = 132;
+const SYS_CHMOD: u64 = 90;
+const SYS_FCHMOD: u64 = 91;
+const SYS_CHOWN: u64 = 92;
+const SYS_FCHOWN: u64 = 93;
+const SYS_LCHOWN: u64 = 94;
+const SYS_UMASK: u64 = 95;
+const SYS_SYSINFO: u64 = 99;
+const SYS_GETPPID: u64 = 110;
+const SYS_SYNC: u64 = 162;
+const SYS_SCHED_GETAFFINITY: u64 = 204;
+const SYS_UTIMES: u64 = 235;
+const SYS_FCHOWNAT: u64 = 260;
+const SYS_FCHMODAT: u64 = 268;
+const SYS_UTIMENSAT: u64 = 280;
+const SYS_SYNCFS: u64 = 306;
+const SYS_STATX: u64 = 332;
+const SYS_OPENAT2: u64 = 437;
+const SYS_GETRUSAGE: u64 = 98;
+const SYS_TIMES: u64 = 100;
+const SYS_STATFS: u64 = 137;
+const SYS_FSTATFS: u64 = 138;
 
 // Error numbers (from the Linux <errno.h>).
 const EPERM: i64 = 1;
@@ -148,7 +170,7 @@ const READ_MAX: u64 = 1 << 20;
 
 /// Run Linux system call `number` with `args` (rdi, rsi, rdx, r10, r8, r9).
 pub fn handle(number: u64, args: &[u64; 6]) -> i64 {
-    let [a0, a1, a2, a3, _, _] = *args;
+    let [a0, a1, a2, a3, a4, _] = *args;
     // The numbers are listed by subject, not by number.
     let result = match number {
         SYS_READ => read(a0, a1, a2),
@@ -228,6 +250,26 @@ pub fn handle(number: u64, args: &[u64; 6]) -> i64 {
         SYS_SET_ROBUST_LIST => Ok(0),
         // Restartable sequences, a speed-up for threads; glibc works on without it.
         SYS_RSEQ => Err(ENOSYS),
+        SYS_STATX => files::statx(a0, a1, a2, a4),
+        // openat with more options; programs fall back to openat, which is here.
+        SYS_OPENAT2 => Err(ENOSYS),
+        SYS_CHMOD | SYS_CHOWN | SYS_LCHOWN | SYS_UTIME | SYS_UTIMES => {
+            files::keep_nothing_at(AT_FDCWD, a0)
+        }
+        SYS_FCHMODAT | SYS_FCHOWNAT => files::keep_nothing_at(a0, a1),
+        SYS_FCHMOD | SYS_FCHOWN => files::keep_nothing_fd(a0),
+        SYS_UTIMENSAT => files::utimensat(a0, a1),
+        // The mask for new files' permissions, which VenusOS does not have: the usual 022.
+        SYS_UMASK => Ok(0o022),
+        // What is written is already on the disk when write returns.
+        SYS_SYNC | SYS_SYNCFS => Ok(0),
+        SYS_GETPPID => system::getppid(),
+        SYS_SCHED_GETAFFINITY => system::sched_getaffinity(a1, a2),
+        SYS_SYSINFO => system::sysinfo(a0),
+        SYS_STATFS => files::statfs(a0, a1),
+        SYS_FSTATFS => files::fstatfs(a0, a1),
+        SYS_TIMES => time::times(a0),
+        SYS_GETRUSAGE => time::getrusage(a1),
         // Copying without going through the program; Rust's io::copy tries these first and
         // reads and writes itself when they fail, so they fail without a warning.
         SYS_SENDFILE | SYS_SPLICE | SYS_COPY_FILE_RANGE => Err(ENOSYS),
