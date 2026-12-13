@@ -21,7 +21,8 @@ use alloc::{
 use crate::{
     drivers::timer,
     fs::{vfs, vfs::FileSystem, Entry, Error, Stat},
-    kernel_core::{memory::frames, process},
+    memory::frames,
+    process,
 };
 
 pub struct ProcFs;

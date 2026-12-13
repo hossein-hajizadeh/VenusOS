@@ -2,10 +2,7 @@ use alloc::{format, string::String, vec::Vec};
 
 use crate::{
     fs,
-    kernel_core::{
-        process::{self, apps},
-        syscall::linux::Stdio,
-    },
+    process::{self, apps},
     services::{
         console::{capture, ConsoleClient},
         shell::{
@@ -15,6 +12,7 @@ use crate::{
             script,
         },
     },
+    syscall::linux::Stdio,
 };
 
 /// `app list` / `app run <name>`: the programs the shell knows, and starting them.

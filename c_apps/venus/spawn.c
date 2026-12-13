@@ -2,7 +2,7 @@
  *
  * musl builds posix_spawn from clone, execve and a pipe, which VenusOS does not have. VenusOS
  * has one system call that starts a program instead (number 1000, see
- * kernel_core/syscall/linux/spawn.rs). These two functions, with the standard signatures, sit
+ * syscall/linux/spawn.rs). These two functions, with the standard signatures, sit
  * on it; every C program is linked with this file, so the linker takes them instead of musl's,
  * and tcc's copy of musl's libc.a has them in place of musl's (see the Makefile). waitpid and
  * wait need nothing: they are the Linux wait4 call, which the kernel answers.

@@ -5,7 +5,7 @@ use core::arch::asm;
 
 use spin::{Mutex, MutexGuard};
 
-use crate::kernel_core::scheduler;
+use crate::scheduler;
 
 mod ata;
 pub mod atapi;

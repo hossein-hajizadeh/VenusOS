@@ -7,7 +7,7 @@
 //!   register, saving the return address in `rcx` and the flags in `r11`. It does not switch
 //!   stacks and pushes nothing, so the entry stub (`syscall_entry_stub` in `isr_stub.S`) does
 //!   that by hand. C programs built with musl libc come in this way, with Linux call numbers
-//!   (see `kernel_core::syscall::linux`).
+//!   (see `syscall::linux`).
 //!
 //! The stub returns with `iretq`, not `sysretq`. `sysretq` needs the user code and data
 //! descriptors in the opposite order from our GDT, and returning with it to a bad address is a
@@ -19,7 +19,7 @@ use x86_64::registers::{
 };
 use x86_64::VirtAddr;
 
-use crate::{kernel_core::syscall::linux, trace_info};
+use crate::{syscall::linux, trace_info};
 
 extern "C" {
     fn syscall_entry_stub();

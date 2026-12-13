@@ -1,4 +1,4 @@
-use crate::{kernel_core::scheduler, services::console::ConsoleClient};
+use crate::{scheduler, services::console::ConsoleClient};
 use core::str;
 
 /// The "ticks: N" counter in the top right corner. Switched off for now; set this to `true`

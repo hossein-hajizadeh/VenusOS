@@ -1,4 +1,4 @@
-use crate::kernel_core::ipc::{
+use crate::ipc::services::{
     ServiceError, ServiceHandle, ServiceMessage, ServiceResponse, ServiceResult,
 };
 

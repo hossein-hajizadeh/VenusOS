@@ -9,7 +9,7 @@
 //! | `/dev/tty`    | a line from the keyboard      | shows it on the screen         |
 //!
 //! `/dev/null` is the usual place to send output nobody wants (`program > /dev/null`).
-//! The C programs reach `/dev/tty` through their terminal (`kernel_core::syscall::linux`), so
+//! The C programs reach `/dev/tty` through their terminal (`syscall::linux`), so
 //! the terminal settings apply; reading it here is the plain line reader.
 
 use alloc::{string::String, vec::Vec};

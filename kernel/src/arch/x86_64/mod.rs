@@ -6,6 +6,7 @@ pub mod gdt;
 pub mod idt;
 pub mod interrupts;
 pub mod syscall_entry;
+pub mod user_mode;
 
 pub fn init() {
     gdt::init(); // GDT + TSS

@@ -7,7 +7,7 @@ use crate::services::console::state;
 /// What the input queue holds: a typed byte (0-255: characters, and the control codes of
 /// Ctrl+letter, Esc, Enter, Tab, Backspace), or one of these keys that type nothing.
 /// A program in raw mode gets them as the escape sequences a Linux terminal sends (see
-/// `kernel_core::syscall::linux::terminal`).
+/// `syscall::linux::terminal`).
 pub mod key {
     pub const UP: u16 = 0x100;
     pub const DOWN: u16 = 0x101;

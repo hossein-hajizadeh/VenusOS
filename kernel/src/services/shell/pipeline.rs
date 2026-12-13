@@ -1,7 +1,7 @@
 //! Running a command line with `|`, `<`, `>` or `>>` (see `line.rs`).
 //!
 //! The programs of a line all start before the shell waits for any of them, joined by pipes
-//! (`kernel_core::pipe`): each one's fd 1 is the next one's fd 0, so they run side by side and
+//! (`ipc::pipe`): each one's fd 1 is the next one's fd 0, so they run side by side and
 //! a long output flows through a small buffer. `< file` is the first program's fd 0, `> file`
 //! the last one's fd 1.
 //!
@@ -19,11 +19,9 @@ use super::{
 };
 use crate::{
     fs,
-    kernel_core::{
-        pipe::{self, PipeId, PIPE_CAPACITY, UNBOUNDED},
-        syscall::linux::Stdio,
-    },
+    ipc::pipe::{self, PipeId, PIPE_CAPACITY, UNBOUNDED},
     services::console::{capture, ConsoleClient},
+    syscall::linux::Stdio,
 };
 
 /// Run the commands of one line.

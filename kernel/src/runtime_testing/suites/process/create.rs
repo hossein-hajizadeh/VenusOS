@@ -8,16 +8,15 @@ use x86_64::{
 };
 
 use crate::{
-    kernel_core::{
-        memory::mem,
-        process::{
-            self,
-            elf::{build_console_demo_elf, DEMO_ENTRY_ADDR},
-            AddressSpace, ProcessError, ProcessHandle, DEFAULT_USER_STACK_SIZE,
-            DEFAULT_USER_STACK_TOP,
-        },
+    memory::mem,
+    process::{
+        self, AddressSpace, ProcessError, ProcessHandle, DEFAULT_USER_STACK_SIZE,
+        DEFAULT_USER_STACK_TOP,
     },
-    runtime_testing::{TestCase, TestSuite},
+    runtime_testing::{
+        demo_elf::{build_console_demo_elf, DEMO_ENTRY_ADDR},
+        TestCase, TestSuite,
+    },
     trace_info, trace_warn,
 };
 

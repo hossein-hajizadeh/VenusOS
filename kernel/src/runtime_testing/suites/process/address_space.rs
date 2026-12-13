@@ -1,10 +1,8 @@
 use crate::{
-    kernel_core::{
-        memory::mem,
-        process::{
-            address_space::{KERNEL_PML4_BASE, PML4_ENTRIES},
-            AddressSpace, DEFAULT_USER_STACK_SIZE, DEFAULT_USER_STACK_TOP,
-        },
+    memory::mem,
+    process::{
+        address_space::{KERNEL_PML4_BASE, PML4_ENTRIES},
+        AddressSpace, DEFAULT_USER_STACK_SIZE, DEFAULT_USER_STACK_TOP,
     },
     runtime_testing::{TestCase, TestSuite},
     trace_info, trace_warn,

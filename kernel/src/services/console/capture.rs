@@ -6,11 +6,9 @@
 use alloc::vec::Vec;
 
 use crate::{
-    kernel_core::{
-        pipe::{self, PipeId},
-        scheduler,
-    },
-    libs::utils::IrqMutex,
+    ipc::pipe::{self, PipeId},
+    scheduler,
+    sync::IrqMutex,
 };
 
 /// The captures in force: the task, and the pipe its text goes into. A task can have several

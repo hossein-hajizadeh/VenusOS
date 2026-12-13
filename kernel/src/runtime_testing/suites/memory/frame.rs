@@ -1,5 +1,5 @@
 use crate::{
-    kernel_core::memory,
+    memory,
     runtime_testing::{TestCase, TestSuite},
     trace_warn,
 };

@@ -1,7 +1,5 @@
 use crate::services::console;
-use crate::{
-    arch, kernel_core::scheduler, services::console::ConsoleClient, trace_debug, trace_info,
-};
+use crate::{arch, scheduler, services::console::ConsoleClient, trace_debug, trace_info};
 use alloc::string::String;
 use core::str;
 use spin::Once;
@@ -12,6 +10,7 @@ pub mod cwd;
 mod env;
 mod glob;
 mod line;
+mod parsing;
 mod pipeline;
 mod registry;
 mod script;

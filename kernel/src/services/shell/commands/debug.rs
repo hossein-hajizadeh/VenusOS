@@ -1,16 +1,14 @@
 use crate::services::shell::{
     completion::{complete_mapped, complete_phrases, CompletionItem},
+    parsing,
     registry::{CommandError, CommandHandler, CommandResult},
 };
 use crate::{
-    kernel_core::memory::mem,
-    libs::{
-        trace::{
-            clear_filters, console_level, dump_filtered, get_buffer_stats, set_console_level,
-            set_filter_pattern, set_level, Level,
-        },
-        utils::parsing,
+    diagnostics::trace::{
+        clear_filters, console_level, dump_filtered, get_buffer_stats, set_console_level,
+        set_filter_pattern, set_level, Level,
     },
+    memory::mem,
     services::console::ConsoleClient,
 };
 use alloc::{format, string::String};

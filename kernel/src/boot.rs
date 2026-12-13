@@ -1,8 +1,5 @@
 use crate::{
-    arch, bootinfo, drivers, fs,
-    kernel_core::{memory, scheduler},
-    services,
-    services::console::ConsoleClient,
+    arch, bootinfo, drivers, fs, memory, scheduler, services, services::console::ConsoleClient,
     trace_info,
 };
 use x86_64::instructions::interrupts;
@@ -92,11 +89,11 @@ pub fn boot_kernel(multiboot_magic: u32, multiboot_info_addr: u64) -> ! {
 
     trace_info!("[BOOT] Console initialized, starting system initialization");
     if ENABLE_CONSOLE_TRACE_AFTER_INIT {
-        crate::libs::trace::set_console_log_enabled(true);
+        crate::diagnostics::trace::set_console_log_enabled(true);
     }
     arch::x86_64::init();
     memory::init(&boot_summary);
-    crate::kernel_core::process::apps::register_boot_modules(boot_summary.modules());
+    crate::process::apps::register_boot_modules(boot_summary.modules());
 
     start_runtime();
 }

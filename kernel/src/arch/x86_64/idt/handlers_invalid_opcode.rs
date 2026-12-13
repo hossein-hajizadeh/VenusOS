@@ -5,10 +5,7 @@ use x86_64::{
     structures::idt::InterruptStackFrame,
 };
 
-use crate::{
-    kernel_core::{memory::mem, process},
-    trace_error,
-};
+use crate::{memory::mem, process, trace_error};
 
 use super::handlers::{
     describe_exception_origin, end_user_program, halt_loop, log_interrupt_context,

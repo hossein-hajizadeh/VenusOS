@@ -1,5 +1,5 @@
 use crate::{
-    kernel_core::{self, scheduler},
+    process, runtime_testing, scheduler,
     services::console::ConsoleClient,
     services::shell::{
         completion::complete_phrases,
@@ -75,9 +75,9 @@ impl TestCommand {
     fn handle_user_elf_command(&self, console: &ConsoleClient) -> CommandResult {
         const MESSAGE: &str = "[USER ELF] Hello from user mode!\n";
         console.write_line("[USER_ELF] Building demo ELF image...");
-        let image = kernel_core::process::elf::build_console_demo_elf(MESSAGE);
+        let image = runtime_testing::demo_elf::build_console_demo_elf(MESSAGE);
         trace_info!("[USER_ELF] built ELF ({} bytes)", image.len());
-        match kernel_core::process::spawn_user_process_from_elf(&image, &["user_elf"], &[], "/") {
+        match process::spawn_user_process_from_elf(&image, &["user_elf"], &[], "/") {
             Ok((handle, task_id)) => {
                 console.write_line(&format!(
                     "[USER_ELF] Spawned PID {} (task {})",
@@ -127,7 +127,7 @@ fn create_hello_process(console: &ConsoleClient) {
     console.write_line("[HELLO] Creating user process...");
 
     // Create a simple kernel thread for hello world
-    match scheduler::spawn(kernel_core::process::user_processes_test::hello_world_process) {
+    match scheduler::spawn(runtime_testing::user_processes::hello_world_process) {
         Ok(task_id) => {
             console.write_line(&format!(
                 "[HELLO] User process started with task ID: {}",
@@ -149,7 +149,7 @@ fn test_user_space_functionality(console: &ConsoleClient) {
     console.write_line("");
 
     // Call the user space test function
-    kernel_core::process::user_processes_test::test_user_space();
+    runtime_testing::user_processes::test_user_space();
 
     console.write_line("");
     console.write_line("[USER_TEST] Test completed! Check console output for details.");

@@ -1,6 +1,6 @@
 use core::sync::atomic::{AtomicU16, Ordering};
 
-use crate::kernel_core::ipc::{
+use crate::ipc::services::{
     self, ServiceDescriptor, ServiceError, ServiceHandle, ServiceId, ServiceMessage,
     ServiceResponse, ServiceResult,
 };
@@ -58,7 +58,7 @@ pub fn init() -> ServiceResult<()> {
         name: SERVICE_NAME,
         handler: handle_console_message,
     };
-    let handle = ipc::register_service(descriptor)?;
+    let handle = services::register_service(descriptor)?;
     let id = handle.id().raw();
     SERVICE_ID.store(id, Ordering::Release);
     Ok(())
@@ -69,7 +69,7 @@ pub(super) fn service_handle() -> Option<ServiceHandle> {
     if id != 0 {
         return Some(ServiceHandle::new(ServiceId::new(id)));
     }
-    let handle = ipc::find_service(SERVICE_NAME)?;
+    let handle = services::find_service(SERVICE_NAME)?;
     SERVICE_ID.store(handle.id().raw(), Ordering::Release);
     Some(handle)
 }

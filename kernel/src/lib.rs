@@ -10,13 +10,18 @@ extern crate alloc;
 mod arch;
 mod boot;
 mod bootinfo;
+mod diagnostics;
 mod drivers;
 mod fs;
-mod kernel_core;
-mod libs;
+mod ipc;
+mod memory;
 mod panic;
+mod process;
 mod runtime_testing;
+mod scheduler;
 mod services;
+mod sync;
+mod syscall;
 
 /// Main kernel entry point - delegates to boot module
 #[no_mangle]
@@ -30,5 +35,5 @@ pub extern "C" fn kmain(multiboot_magic: u32, multiboot_info_addr: u64) -> ! {
 /// and transfers control back to the scheduler.
 #[no_mangle]
 pub extern "C" fn process_exit(exit_code: i32) -> ! {
-    crate::kernel_core::process::process_exit(exit_code)
+    crate::process::process_exit(exit_code)
 }

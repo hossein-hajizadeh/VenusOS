@@ -1,4 +1,4 @@
-use crate::kernel_core::syscall::{self, SyscallArgs};
+use crate::syscall::{self, SyscallArgs};
 
 extern "C" {
     pub fn syscall_int80_stub();

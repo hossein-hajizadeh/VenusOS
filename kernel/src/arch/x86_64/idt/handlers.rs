@@ -8,7 +8,8 @@ use crate::{
         interrupts::{APIC_ERROR_VECTOR, SPURIOUS_VECTOR},
     },
     drivers::{ps2, serial, timer},
-    kernel_core::{memory::mem, process},
+    memory::mem,
+    process,
     services::shell,
     trace_error, trace_info,
 };

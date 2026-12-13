@@ -1,6 +1,5 @@
 use crate::{
-    arch,
-    kernel_core::scheduler,
+    arch, scheduler,
     services::console::ConsoleClient,
     services::shell::{
         commands::init_commands,

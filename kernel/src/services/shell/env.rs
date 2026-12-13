@@ -11,7 +11,7 @@ use alloc::{collections::BTreeMap, format, string::String, vec::Vec};
 use spin::{Mutex, Once};
 
 use super::cwd;
-use crate::kernel_core::process::apps;
+use crate::process::apps;
 
 static VARS: Once<Mutex<BTreeMap<String, String>>> = Once::new();
 

@@ -5,7 +5,7 @@ use x86_64::{
     structures::idt::{InterruptStackFrame, PageFaultErrorCode},
 };
 
-use crate::{arch::x86_64::idt::handlers, kernel_core::process::AddressSpace, trace_error};
+use crate::{arch::x86_64::idt::handlers, process::AddressSpace, trace_error};
 
 /// Page fault handler with detailed analysis
 pub extern "x86-interrupt" fn pf(stack: InterruptStackFrame, code: PageFaultErrorCode) {

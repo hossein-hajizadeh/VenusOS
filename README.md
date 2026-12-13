@@ -26,7 +26,7 @@ The name is a tribute to my wife, Venus.
 - Physical memory: bitmap frame allocator built from the Multiboot2 memory map
 - Virtual memory: 4-level paging, per-process address spaces
 - Kernel heap: bump allocator during boot, then a free-list allocator
-- DMA buffers and MMIO register helpers
+- DMA buffers
 - Preemptive round-robin scheduler with kernel threads
 - User mode (ring 3) processes, `int 0x80` system calls
 - C and C++ programs: static Linux binaries (musl or glibc) run unchanged, through the `syscall`
@@ -92,18 +92,17 @@ kernel/
     boot/             Multiboot2 header, 32-bit -> 64-bit entry (long_mode.S)
     arch/x86_64/      GDT, TSS, IDT, APIC, PIC, user-mode transition
     bootinfo/         Multiboot2 tag parsing (memory map, framebuffer, command line)
-    kernel_core/
-      memory/         frames, paging, heap, DMA
-      scheduler/      tasks, run queue, context switch, timer tick
-      process/        processes, address spaces, ELF images
-      execution/      loading and entering user programs
-      syscall/        system call dispatch; linux/ has the Linux calls for C programs
-      ipc/, mmio/
+    memory/           frames, paging, heap, DMA
+    scheduler/        tasks, run queue, context switch, timer tick
+    process/          processes, address spaces, loading ELF programs
+    syscall/          system call dispatch; linux/ has the Linux calls for C programs
+    ipc/              pipes, and the registry of the kernel's own services
+    sync/             a lock that keeps interrupts off while it is held
+    diagnostics/      the trace log
     drivers/          serial, keyboard, mouse, timer, real-time clock, PCI, ATA disk, display
     fs/               the file tree (vfs.rs), VenusFS, ISO9660, /dev, /proc, /tmp
     services/         console service, shell and its commands, status bar
     runtime_testing/  in-kernel test suites
-    libs/             trace, syscall wrappers, small utilities
 welcome_app/          user-space programs: `welcome` (embedded in the kernel), `src/bin/hello.rs`
                       (a GRUB module) and `src/bin/fib.rs` (a file in /apps on the CD)
 c_apps/               C programs (musl libc) and C++ programs (g++, glibc), on the apps CD
@@ -196,7 +195,7 @@ fs ls /media/cdrom1/apps | sort -r | more # a screen at a time: space, Enter, q
 echo "a | b > c"                          # in quotes, | < > and spaces are plain text
 ```
 
-The programs of a line start together, joined by kernel pipes (`kernel_core/pipe.rs`): each
+The programs of a line start together, joined by kernel pipes (`ipc/pipe.rs`): each
 program's fd 1 is the next one's fd 0, a 64 KiB buffer in between. The programs do not know; they
 read and write fd 0 and 1 as always, and a program they start (`posix_spawn`) gets the same.
 When `head` has its lines and ends, the program writing to it ends too, as with Linux's SIGPIPE.
@@ -300,7 +299,7 @@ needs. So VenusOS has two doors into the kernel, on purpose:
 | how the CPU enters | like an interrupt: kernel stack from the TSS, return frame pushed | jumps to the address in the LSTAR register; the entry stub switches stacks and builds the frame |
 
 `int 0x80` is the simpler one to follow, which is why it stays. The Linux side is in
-`kernel/src/kernel_core/syscall/linux/` and `kernel/src/arch/x86_64/syscall_entry.rs`.
+`kernel/src/syscall/linux/` and `kernel/src/arch/x86_64/syscall_entry.rs`.
 
 What a C program gets:
 
@@ -354,7 +353,7 @@ log, so it is easy to see what a program is missing. There is no `fork`/`exec`, 
 signals and no dynamic linking: the program has to be static.
 
 **Starting other programs.** Instead of `fork` and `execve`, VenusOS has one call that starts a
-program (`syscall(1000, path, argv, envp, fds)`, `kernel_core/syscall/linux/spawn.rs`), and
+program (`syscall(1000, path, argv, envp, fds)`, `syscall/linux/spawn.rs`), and
 `c_apps/venus/spawn.c` builds the standard `posix_spawn` and `posix_spawnp` (which searches
 `PATH`) on it. It is linked into every C program, and is in tcc's `libc.a` in place of musl's.
 `waitpid`/`wait` are the Linux `wait4` and work as usual (`WIFEXITED`, `WEXITSTATUS`). The

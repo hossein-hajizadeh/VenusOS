@@ -1,5 +1,5 @@
 use crate::{
-    kernel_core::memory::mem::{map_page, translate, unmap_page, VmError},
+    memory::mem::{map_page, translate, unmap_page, VmError},
     runtime_testing::{TestCase, TestSuite},
     trace_warn,
 };

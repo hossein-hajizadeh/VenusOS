@@ -1,9 +1,11 @@
 use crate::services::console::ConsoleClient;
 use spin::Once;
 
+pub mod demo_elf;
 pub mod helpers;
 pub mod registry;
 pub mod suites;
+pub mod user_processes;
 
 /// Reusable description of a runtime test case.
 pub struct TestCase {
