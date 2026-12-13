@@ -20,8 +20,8 @@ use super::{
 use crate::{
     fs,
     ipc::pipe::{self, PipeId, PIPE_CAPACITY, UNBOUNDED},
+    process::files::Stdio,
     services::console::{capture, ConsoleClient},
-    syscall::linux::Stdio,
 };
 
 /// Run the commands of one line.

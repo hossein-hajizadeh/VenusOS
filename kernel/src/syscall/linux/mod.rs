@@ -296,14 +296,15 @@ pub fn handle(number: u64, args: &[u64; 6]) -> i64 {
     }
 }
 
-/// Forget what a process that ended had open or allocated. Called when it exits.
-pub fn release_process(pid: u16) {
-    files::release_process(pid);
+pub fn init() {
+    process::on_exit(release_process);
+}
+
+/// Forget the terminal settings and the memory of a process that ended.
+fn release_process(pid: u16) {
     terminal::release_process(pid);
     memory::release_process(pid);
 }
-
-pub use files::{prepare_stdio, Stdio};
 
 /// Write to the current process's fd 1: the terminal, or a file or pipe the shell gave it.
 /// The console calls of `int 0x80` (the Rust programs without std) go through here, so `>` and

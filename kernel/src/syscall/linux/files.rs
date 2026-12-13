@@ -1,21 +1,9 @@
-//! Files for C programs: file descriptors, files, folders and the current folder.
+//! Files for C programs: the Linux calls on file descriptors, files, folders and the current
+//! folder. The table of descriptors itself is `process::files`.
 //!
-//! A program refers to an open file by a small number, the file descriptor. Each process has a
-//! table of them, emptied when it ends. 0, 1 and 2 start as the terminal (keyboard in, screen
-//! out; see `terminal.rs`). A file the program opens gets the lowest free number. `dup` makes a
-//! second number for the same open file, which is how a program sends its output to a file:
-//! `dup2(fd, 1)` and `printf` then writes into the file.
-//!
-//! An open file keeps where it is (an `fs::File`) and the position of the next byte. `read`
-//! and `write` go straight to the disk or the CD and touch only the sectors involved; nothing is
-//! kept in memory, so a write is on the disk when the call returns.
-//!
-//! An open folder is a list of names, which `getdents64` hands out (`readdir` in C).
-//!
-//! A descriptor can also be one end of a pipe (`ipc::pipe`), made by `pipe` or given
-//! by the shell. The shell starts a program with a file or a pipe as its fd 0, 1 or 2 instead
-//! of the terminal (`>`, `<`, `|`, see `prepare_stdio`); the program does not notice, it reads
-//! and writes as always.
+//! `read` and `write` go straight to the disk or the CD and touch only the sectors involved;
+//! nothing is kept in memory, so a write is on the disk when the call returns. An open folder
+//! is a list of names, which `getdents64` hands out (`readdir` in C).
 //!
 //! Paths are the one tree of `fs` (the disk at `/`, the CDs at `/media/cdromN`, `/dev`,
 //! `/proc`, `/tmp`). A path without a leading `/` starts at the process's current folder, which
@@ -26,9 +14,11 @@ use alloc::{format, string::String, vec, vec::Vec};
 
 use crate::{
     fs,
-    ipc::pipe::{self, PipeId},
-    process,
-    sync::IrqMutex,
+    ipc::pipe,
+    process::{
+        self,
+        files::{self as table, target, with_file, FileError, Target, O_APPEND, O_RDWR},
+    },
     trace_info,
 };
 
@@ -38,17 +28,6 @@ use super::{
     EBADF, EEXIST, EINVAL, EIO, EISDIR, EMFILE, ENAMETOOLONG, ENODEV, ENOENT, ENOSPC, ENOTDIR,
     ENOTEMPTY, ERANGE, EROFS, ESPIPE, EXDEV,
 };
-
-// open() flags (from the Linux <fcntl.h>).
-const O_ACCMODE: u64 = 0o3;
-const O_RDONLY: u64 = 0o0;
-const O_WRONLY: u64 = 0o1;
-const O_RDWR: u64 = 0o2;
-const O_CREAT: u64 = 0o100;
-const O_EXCL: u64 = 0o200;
-const O_TRUNC: u64 = 0o1000;
-const O_APPEND: u64 = 0o2000;
-const O_DIRECTORY: u64 = 0o200000;
 
 const SEEK_SET: u64 = 0;
 const SEEK_CUR: u64 = 1;
@@ -64,201 +43,22 @@ const AT_REMOVEDIR: u64 = 0x200;
 /// `access` modes. F_OK (0) only asks whether the file exists.
 const W_OK: u64 = 2;
 
-/// How many files one process may have open at once.
-const MAX_FILES: usize = 16;
-/// How many file descriptors one process has (`RLIMIT_NOFILE`): room for the terminal's three
-/// and one for each open file.
-pub const MAX_FDS: u64 = 3 + MAX_FILES as u64;
+// OPEN, CLOSE AND DUP
 
-/// What a file descriptor stands for.
-#[derive(Clone, Copy)]
-enum Target {
-    Terminal,
-    /// An open file, by its slot in `ProcessFiles::files`.
-    File(usize),
-    /// The end of a pipe that is read, or the end that is written.
-    PipeRead(PipeId),
-    PipeWrite(PipeId),
-}
-
-/// What a new program gets as its fd 0, 1 or 2 (`prepare_stdio`).
-#[derive(Clone)]
-pub enum Stdio {
-    Terminal,
-    /// Not open: the program starts without this fd.
-    Closed,
-    /// A file, opened with these `open` flags (`Stdio::read_file`, `Stdio::append_file`).
-    File(String, u64),
-    PipeRead(PipeId),
-    PipeWrite(PipeId),
-}
-
-impl Stdio {
-    /// A file to read from (`program < file`).
-    pub fn read_file(path: &str) -> Self {
-        Stdio::File(String::from(path), O_RDONLY)
+/// `open(path, flags)` and `openat(dirfd, path, flags)`.
+pub fn open_at(dirfd: u64, path: u64, flags: u64) -> SysResult<i64> {
+    let path = path_at(dirfd, user::path(path)?)?;
+    if path == "/dev/tty" {
+        return Ok(table::open_terminal()? as i64);
     }
-
-    /// A file to write at the end of, made if needed (`program >> file`; for `>` the shell
-    /// empties it first). Appending means a program and the programs it starts all add to the
-    /// end, in the order they write.
-    pub fn append_file(path: &str) -> Self {
-        Stdio::File(String::from(path), O_WRONLY | O_CREAT | O_APPEND)
-    }
+    let fd = table::open(path.clone(), flags)?;
+    trace_info!("[LINUX] open {} as fd {}", path, fd);
+    Ok(fd as i64)
 }
 
-struct OpenFile {
-    path: String,
-    /// The file to read and write; `None` for a folder.
-    file: Option<fs::File>,
-    /// The next byte to read or write; for a folder, the next name.
-    pos: usize,
-    /// The `open` flags (access mode and O_APPEND), for `fcntl(F_GETFL)`.
-    flags: u64,
-    /// What it is (file, folder or device) and if it may be changed, for `fstat`.
-    kind: fs::Kind,
-    read_only: bool,
-    /// A folder: its names, each with true for a sub-folder.
-    names: Option<Vec<(String, bool)>>,
-}
-
-impl OpenFile {
-    fn readable(&self) -> bool {
-        self.flags & O_ACCMODE != O_WRONLY
-    }
-
-    fn writable(&self) -> bool {
-        self.flags & O_ACCMODE != O_RDONLY
-    }
-}
-
-/// The file descriptors and open files of one process.
-struct ProcessFiles {
-    pid: u16,
-    fds: [Option<Target>; MAX_FDS as usize],
-    files: [Option<OpenFile>; MAX_FILES],
-    /// How many file descriptors point at each open file (`dup` makes more than one). The
-    /// count stays here while the file itself is taken out to be worked on.
-    users: [u8; MAX_FILES],
-    /// The current folder, always absolute.
-    cwd: String,
-}
-
-static TABLES: IrqMutex<Vec<ProcessFiles>> = IrqMutex::new(Vec::new());
-
-/// Forget the open files of a process that ended. The data is already on the disk; the pipes
-/// it used have one reader or writer fewer.
-pub fn release_process(pid: u16) {
-    let mut tables = TABLES.lock();
-    if let Some(index) = tables.iter().position(|table| table.pid == pid) {
-        let mut table = tables.remove(index);
-        for fd in 0..table.fds.len() {
-            let _ = close_in(&mut table, fd as u64);
-        }
-    }
-}
-
-/// Give process `pid`, before it starts, its fd 0, 1 and 2 and its current folder `cwd`.
-/// Without this a program starts with the terminal as all three.
-pub fn prepare_stdio(pid: u16, cwd: &str, stdio: [Stdio; 3]) -> SysResult<()> {
-    let mut table = ProcessFiles {
-        pid,
-        fds: [None; MAX_FDS as usize],
-        files: [const { None }; MAX_FILES],
-        users: [0; MAX_FILES],
-        cwd: String::from(cwd),
-    };
-    for (fd, what) in stdio.into_iter().enumerate() {
-        let target = match what {
-            Stdio::Terminal => Target::Terminal,
-            Stdio::Closed => continue,
-            Stdio::PipeRead(id) => Target::PipeRead(id),
-            Stdio::PipeWrite(id) => Target::PipeWrite(id),
-            Stdio::File(path, flags) => {
-                let file = match open_file(path, flags) {
-                    Ok(file) => file,
-                    Err(err) => {
-                        release_table(table);
-                        return Err(err);
-                    }
-                };
-                let slot = table.files.iter().position(Option::is_none).ok_or(EMFILE)?;
-                table.files[slot] = Some(file);
-                Target::File(slot)
-            }
-        };
-        point_at(&mut table, fd, target);
-    }
-    let mut tables = TABLES.lock();
-    tables.retain(|old| old.pid != pid);
-    tables.push(table);
-    Ok(())
-}
-
-fn release_table(mut table: ProcessFiles) {
-    for fd in 0..table.fds.len() {
-        let _ = close_in(&mut table, fd as u64);
-    }
-}
-
-/// What a program the current process starts gets as its fd 0, 1 and 2: `fds[i]` is the
-/// caller's fd that becomes the program's fd i, or `None` for none (it starts closed). The
-/// program gets the same terminal and pipes. A file is opened again by its path, so it does
-/// not share the caller's position in it (with O_APPEND both add to the end anyway).
-/// `[Some(0), Some(1), Some(2)]` passes on the caller's own.
-pub fn stdio_of(fds: [Option<u64>; 3]) -> SysResult<[Stdio; 3]> {
-    with_table(|table| {
-        let mut out = [Stdio::Closed, Stdio::Closed, Stdio::Closed];
-        for (stdio, fd) in out.iter_mut().zip(fds) {
-            let Some(fd) = fd else {
-                continue;
-            };
-            *stdio = match table.fds.get(fd as usize).copied().flatten() {
-                // The caller's own fd 0, 1 or 2, closed: it stays closed.
-                None if fd < 3 => Stdio::Closed,
-                None => return Err(EBADF),
-                Some(Target::Terminal) => Stdio::Terminal,
-                Some(Target::PipeRead(id)) => Stdio::PipeRead(id),
-                Some(Target::PipeWrite(id)) => Stdio::PipeWrite(id),
-                Some(Target::File(slot)) => {
-                    let file = table.files[slot].as_ref().ok_or(EBADF)?;
-                    Stdio::File(file.path.clone(), file.flags)
-                }
-            };
-        }
-        Ok(out)
-    })
-}
-
-/// Run `f` on the current process's table, making one if needed. Never call the file system
-/// or wait for the keyboard inside `f`: the lock keeps interrupts off.
-fn with_table<R>(f: impl FnOnce(&mut ProcessFiles) -> R) -> R {
-    let pid = process::get_current_pid().unwrap_or(0);
-    if !TABLES.lock().iter().any(|table| table.pid == pid) {
-        // The first call of this process: it starts in the folder it was started from.
-        let cwd = process::details(pid)
-            .map(|(_, cwd)| cwd)
-            .unwrap_or_else(|| String::from("/"));
-        let mut fds = [None; MAX_FDS as usize];
-        fds[..3].fill(Some(Target::Terminal));
-        TABLES.lock().push(ProcessFiles {
-            pid,
-            fds,
-            files: [const { None }; MAX_FILES],
-            users: [0; MAX_FILES],
-            cwd,
-        });
-    }
-    let mut tables = TABLES.lock();
-    let index = tables
-        .iter()
-        .position(|table| table.pid == pid)
-        .expect("table just made");
-    f(&mut tables[index])
-}
-
-fn target(fd: u64) -> SysResult<Target> {
-    with_table(|table| table.fds.get(fd as usize).copied().flatten()).ok_or(EBADF)
+pub fn close(fd: u64) -> SysResult<i64> {
+    table::close(fd)?;
+    Ok(0)
 }
 
 /// True if `fd` is the terminal (`ioctl` only works there).
@@ -266,169 +66,22 @@ pub fn is_terminal(fd: u64) -> SysResult<bool> {
     Ok(matches!(target(fd)?, Target::Terminal))
 }
 
-/// Run `f` on the open file behind `fd`, or return `on_terminal` if `fd` is the terminal.
-///
-/// The file is taken out of the table while `f` runs and put back after, so the lock is not
-/// held while the disk is read or written (that can take a while). A process has one thread,
-/// so nothing else uses the slot meanwhile.
-fn with_file<R>(
-    fd: u64,
-    on_terminal: SysResult<R>,
-    f: impl FnOnce(&mut OpenFile) -> SysResult<R>,
-) -> SysResult<R> {
-    let Target::File(slot) = target(fd)? else {
-        return on_terminal;
-    };
-    let mut file = with_table(|table| table.files[slot].take()).ok_or(EBADF)?;
-    let result = f(&mut file);
-    with_table(|table| table.files[slot] = Some(file));
-    result
-}
-
-// OPEN, CLOSE AND DUP
-
-/// `open(path, flags)` and `openat(dirfd, path, flags)`.
-pub fn open_at(dirfd: u64, path: u64, flags: u64) -> SysResult<i64> {
-    let path = path_at(dirfd, user::path(path)?)?;
-    if path == "/dev/tty" {
-        return with_table(|table| {
-            let fd = table.fds.iter().position(Option::is_none).ok_or(EMFILE)?;
-            table.fds[fd] = Some(Target::Terminal);
-            Ok(fd as i64)
-        });
-    }
-
-    let file = open_file(path, flags)?;
-    with_table(|table| {
-        let fd = table.fds.iter().position(Option::is_none).ok_or(EMFILE)?;
-        let slot = table
-            .files
-            .iter()
-            .zip(table.users.iter())
-            .position(|(file, users)| file.is_none() && *users == 0);
-        let slot = slot.ok_or(EMFILE)?;
-        trace_info!("[LINUX] open {} as fd {}", file.path, fd);
-        table.files[slot] = Some(file);
-        table.users[slot] = 1;
-        table.fds[fd] = Some(Target::File(slot));
-        Ok(fd as i64)
-    })
-}
-
-/// Open the file or folder at absolute `path` with the `open` flags.
-fn open_file(path: String, flags: u64) -> SysResult<OpenFile> {
-    let writable = flags & O_ACCMODE != O_RDONLY;
-    let mut names = None;
-    let mut found = None;
-    let mut kind = fs::Kind::Dir;
-    let mut read_only = true;
-    if fs::is_dir(&path) {
-        if writable || flags & O_CREAT != 0 {
-            return Err(EISDIR);
-        }
-        names = Some(folder_names(&path)?);
-    } else {
-        if flags & O_DIRECTORY != 0 {
-            return Err(if fs::open(&path).is_ok() {
-                ENOTDIR
-            } else {
-                ENOENT
-            });
-        }
-        let file = match fs::open(&path) {
-            Ok(file) if !file.writable() && (writable || flags & O_TRUNC != 0) => {
-                return Err(EROFS)
-            }
-            Ok(_) if flags & O_CREAT != 0 && flags & O_EXCL != 0 => return Err(EEXIST),
-            Ok(file) => file,
-            Err(err) if is_not_found(&err) && flags & O_CREAT != 0 => {
-                fs::write_file(&path, &[]).map_err(errno)?;
-                fs::open(&path).map_err(errno)?
-            }
-            Err(err) => return Err(errno(err)),
-        };
-        if writable && flags & O_TRUNC != 0 {
-            file.set_length(0).map_err(errno)?;
-        }
-        kind = file.kind();
-        read_only = !file.writable();
-        found = Some(file);
-    }
-
-    Ok(OpenFile {
-        path,
-        file: found,
-        pos: 0,
-        flags: flags & (O_ACCMODE | O_APPEND),
-        kind,
-        read_only,
-        names,
-    })
-}
-
-pub fn close(fd: u64) -> SysResult<i64> {
-    with_table(|table| close_in(table, fd))
-}
-
-fn close_in(table: &mut ProcessFiles, fd: u64) -> SysResult<i64> {
-    let entry = table.fds.get_mut(fd as usize).ok_or(EBADF)?;
-    match entry.take().ok_or(EBADF)? {
-        Target::Terminal => {}
-        Target::PipeRead(id) => pipe::close(id, false),
-        Target::PipeWrite(id) => pipe::close(id, true),
-        Target::File(slot) => {
-            table.users[slot] -= 1;
-            if table.users[slot] == 0 {
-                table.files[slot] = None;
-            }
-        }
-    }
-    Ok(0)
-}
-
 /// `dup(fd)` and `fcntl(fd, F_DUPFD, lowest)`: a second descriptor for the same open file, the
 /// lowest free one from `lowest` up. Both share the position in the file.
 pub fn dup(fd: u64, lowest: u64) -> SysResult<i64> {
-    with_table(|table| {
-        let target = table.fds.get(fd as usize).copied().flatten().ok_or(EBADF)?;
-        let free = (lowest as usize..table.fds.len())
-            .find(|&new| table.fds[new].is_none())
-            .ok_or(EMFILE)?;
-        point_at(table, free, target);
-        Ok(free as i64)
-    })
+    Ok(table::dup(fd, lowest)? as i64)
 }
 
 /// `dup2(old, new)` and `dup3(old, new, flags)`: make `new` stand for what `old` does, closing
 /// what `new` stood for before. `dup2(file, 1)` sends the program's output to the file.
+/// With the same fd twice `dup2` does nothing, and `dup3` is an error.
 pub fn dup2(old: u64, new: u64, is_dup3: bool) -> SysResult<i64> {
-    with_table(|table| {
-        let target = table
-            .fds
-            .get(old as usize)
-            .copied()
-            .flatten()
-            .ok_or(EBADF)?;
-        if new >= MAX_FDS {
-            return Err(EBADF);
-        }
-        if old == new {
-            return if is_dup3 { Err(EINVAL) } else { Ok(new as i64) };
-        }
-        let _ = close_in(table, new);
-        point_at(table, new as usize, target);
-        Ok(new as i64)
-    })
-}
-
-fn point_at(table: &mut ProcessFiles, fd: usize, target: Target) {
-    match target {
-        Target::Terminal => {}
-        Target::File(slot) => table.users[slot] += 1,
-        Target::PipeRead(id) => pipe::open(id, false),
-        Target::PipeWrite(id) => pipe::open(id, true),
+    if is_dup3 && old == new {
+        target(old)?;
+        return Err(EINVAL);
     }
-    table.fds[fd] = Some(target);
+    table::dup_to(old, new)?;
+    Ok(new as i64)
 }
 
 // PIPES
@@ -447,21 +100,9 @@ pub fn pipe(fds: u64, flags: u64) -> SysResult<i64> {
     }
     // Checked first, so a bad address does not leave two fds open.
     let out = user::bytes_mut(fds, 8)?;
-    let (read_fd, write_fd) = with_table(|table| {
-        let free: Vec<usize> = (0..table.fds.len())
-            .filter(|&fd| table.fds[fd].is_none())
-            .take(2)
-            .collect();
-        let [read_fd, write_fd] = free[..] else {
-            return Err(EMFILE);
-        };
-        let id = pipe::create(pipe::PIPE_CAPACITY);
-        point_at(table, read_fd, Target::PipeRead(id));
-        point_at(table, write_fd, Target::PipeWrite(id));
-        Ok((read_fd as i32, write_fd as i32))
-    })?;
-    out[..4].copy_from_slice(&read_fd.to_le_bytes());
-    out[4..].copy_from_slice(&write_fd.to_le_bytes());
+    let (read_fd, write_fd) = table::open_pipe()?;
+    out[..4].copy_from_slice(&(read_fd as i32).to_le_bytes());
+    out[4..].copy_from_slice(&(write_fd as i32).to_le_bytes());
     Ok(0)
 }
 
@@ -747,7 +388,7 @@ pub fn statfs(path: u64, buffer: u64) -> SysResult<i64> {
 
 /// `fstatfs(fd, buffer)`: the same for an open file. The terminal and pipes are on no disk.
 pub fn fstatfs(fd: u64, buffer: u64) -> SysResult<i64> {
-    let path = with_file(fd, Ok(String::from("/dev")), |file| Ok(file.path.clone()))?;
+    let path = with_file::<_, i64>(fd, Ok(String::from("/dev")), |file| Ok(file.path.clone()))?;
     write_statfs(&path, buffer)
 }
 
@@ -898,14 +539,6 @@ pub fn getdents64(fd: u64, buffer: u64, size: u64) -> SysResult<i64> {
     Ok(out.len() as i64)
 }
 
-/// The names in a folder, `.` and `..` first as on Linux.
-fn folder_names(path: &str) -> SysResult<Vec<(String, bool)>> {
-    let mut names = vec![(String::from("."), true), (String::from(".."), true)];
-    let entries = fs::list_dir(path).map_err(errno)?;
-    names.extend(entries.into_iter().map(|e| (e.name, e.is_dir)));
-    Ok(names)
-}
-
 /// `mkdir(path, mode)` and `mkdirat(dirfd, path, mode)`.
 pub fn mkdir_at(dirfd: u64, path: u64) -> SysResult<i64> {
     let path = path_at(dirfd, user::path(path)?)?;
@@ -924,13 +557,9 @@ pub fn rmdir(path: u64) -> SysResult<i64> {
 pub fn chdir(path: u64) -> SysResult<i64> {
     let path = path_at(AT_FDCWD, user::path(path)?)?;
     if !fs::is_dir(&path) {
-        return Err(if fs::open(&path).is_ok() {
-            ENOTDIR
-        } else {
-            ENOENT
-        });
+        return Err(errno(table::not_a_folder(&path)));
     }
-    with_table(|table| table.cwd = path);
+    table::set_cwd(path);
     Ok(0)
 }
 
@@ -940,19 +569,14 @@ pub fn fchdir(fd: u64) -> SysResult<i64> {
         Some(_) => Ok(file.path.clone()),
         None => Err(ENOTDIR),
     })?;
-    with_table(|table| table.cwd = path);
+    table::set_cwd(path);
     Ok(0)
-}
-
-/// The current folder of the calling process.
-pub(super) fn cwd() -> String {
-    with_table(|table| table.cwd.clone())
 }
 
 /// `getcwd(buffer, size)`: the current folder, ending in a 0 byte. The system call returns its
 /// length with the 0 (the C function returns the buffer).
 pub fn getcwd(buffer: u64, size: u64) -> SysResult<i64> {
-    let cwd = with_table(|table| table.cwd.clone());
+    let cwd = table::cwd();
     let len = cwd.len() as u64 + 1;
     if size < len {
         return Err(ERANGE);
@@ -995,7 +619,7 @@ pub fn path_at(dirfd: u64, path: String) -> SysResult<String> {
     let base = if path.starts_with('/') {
         String::new()
     } else if dirfd == AT_FDCWD {
-        with_table(|table| table.cwd.clone())
+        table::cwd()
     } else {
         with_file(dirfd, Err(ENOTDIR), |file| match file.names {
             Some(_) => Ok(file.path.clone()),
@@ -1003,10 +627,6 @@ pub fn path_at(dirfd: u64, path: String) -> SysResult<String> {
         })?
     };
     Ok(fs::normalize(&format!("{}/{}", base, path)))
-}
-
-fn is_not_found(err: &fs::Error) -> bool {
-    *err == fs::Error::NotFound
 }
 
 /// A file system error as a Linux error number.
@@ -1024,5 +644,15 @@ pub(super) fn errno(err: fs::Error) -> i64 {
         Error::NoDevice => ENODEV,
         Error::CrossDevice => EXDEV,
         Error::NotFormatted | Error::Io => EIO,
+    }
+}
+
+impl From<FileError> for i64 {
+    fn from(err: FileError) -> Self {
+        match err {
+            FileError::BadFd => EBADF,
+            FileError::TooManyOpen => EMFILE,
+            FileError::Fs(err) => errno(err),
+        }
     }
 }

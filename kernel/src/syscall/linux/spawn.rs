@@ -47,14 +47,14 @@ pub fn spawn(path: u64, argv: u64, envp: u64, fds: u64) -> SysResult<i64> {
     let args = strings(argv)?;
     let env = strings(envp)?;
     let image = fs::read_file(&path).map_err(files::errno)?;
-    let cwd = files::cwd();
+    let cwd = process::files::cwd();
 
     let mut arg_refs: Vec<&str> = args.iter().map(String::as_str).collect();
     if arg_refs.is_empty() {
         arg_refs.push(fs::file_name(&path));
     }
     let env_refs: Vec<&str> = env.iter().map(String::as_str).collect();
-    let stdio = Some(files::stdio_of(stdio_fds(fds)?)?);
+    let stdio = Some(process::files::stdio_of(stdio_fds(fds)?)?);
     let (handle, _task) = process::spawn_user_process_with_stdio(
         &image, &arg_refs, &env_refs, &cwd, stdio,
     )

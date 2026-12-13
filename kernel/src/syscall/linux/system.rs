@@ -97,7 +97,7 @@ pub fn prlimit64(resource: u64, new_limit: u64, old_limit: u64) -> SysResult<i64
     if old_limit != 0 {
         let limit = match resource {
             RLIMIT_STACK => USER_STACK_LIMIT,
-            RLIMIT_NOFILE => super::files::MAX_FDS,
+            RLIMIT_NOFILE => crate::process::files::MAX_FDS,
             _ => RLIM_INFINITY,
         };
         let mut out = [0u8; 16]; // struct rlimit { rlim_cur; rlim_max; }

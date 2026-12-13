@@ -1,5 +1,6 @@
 use crate::sync::IrqMutex;
 use core::sync::atomic::{AtomicU16, Ordering};
+use spin::Once;
 use x86_64::{registers::control::Cr3, VirtAddr};
 
 use crate::{arch::x86_64::user_mode, trace_info};
@@ -9,17 +10,18 @@ pub mod address_space;
 pub mod apps;
 pub mod bundled_apps;
 pub mod family;
+pub mod files;
 mod initial_stack;
 mod loader;
 pub mod types;
 
 use crate::scheduler::{self, TaskId};
-use crate::syscall::linux::{self, Stdio};
 pub use address_space::{
     AddressSpace, AddressSpaceError, DEFAULT_USER_STACK_SIZE, DEFAULT_USER_STACK_TOP,
     USER_STACK_LIMIT, USER_STACK_LOWEST, USER_VIRT_BASE, USER_VIRT_END,
 };
 pub use family::{details, wait, wait_child, WaitError};
+use files::Stdio;
 pub use types::{ExitStatus, ProcessError, ProcessId, ProcessInfo, ProcessState};
 
 const MAX_PROCESSES: usize = 32;
@@ -27,6 +29,14 @@ static NEXT_PID: AtomicU16 = AtomicU16::new(1);
 static KERNEL_PROCESS_ID: AtomicU16 = AtomicU16::new(0);
 static PROCESS_TABLE: IrqMutex<[Option<ProcessRecord>; MAX_PROCESSES]> =
     IrqMutex::new([None; MAX_PROCESSES]);
+
+/// Called with the pid when a process ends.
+static EXIT_HOOK: Once<fn(u16)> = Once::new();
+
+/// Let the system calls forget what they keep for a process once it ends.
+pub fn on_exit(hook: fn(u16)) {
+    EXIT_HOOK.call_once(|| hook);
+}
 
 #[derive(Clone, Copy)]
 struct ProcessRecord {
@@ -270,7 +280,7 @@ pub fn spawn_user_process_with_stdio(
 ) -> Result<(ProcessHandle, TaskId), ProcessError> {
     let loaded = create_user_process_from_elf(image, args, env, cwd)?;
     if let Some(stdio) = stdio {
-        if linux::prepare_stdio(loaded.handle.id().raw(), cwd, stdio).is_err() {
+        if files::prepare_stdio(loaded.handle.id().raw(), cwd, stdio).is_err() {
             let _ = destroy_process(loaded.handle);
             return Err(ProcessError::StdioUnavailable);
         }
@@ -391,8 +401,10 @@ pub fn process_exit(exit_code: i32) -> ! {
 }
 
 fn cleanup_process_resources(process_id: ProcessId) {
-    // Files a C program left open (their data is already on the disk).
-    crate::syscall::linux::release_process(process_id.raw());
+    files::release_process(process_id.raw());
+    if let Some(release) = EXIT_HOOK.get() {
+        release(process_id.raw());
+    }
 
     // Clean up address space
     if let Err(err) = cleanup_address_space(process_id) {

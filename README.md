@@ -94,7 +94,7 @@ kernel/
     bootinfo/         Multiboot2 tag parsing (memory map, framebuffer, command line)
     memory/           frames, paging, heap, DMA
     scheduler/        tasks, run queue, context switch, timer tick
-    process/          processes, address spaces, loading ELF programs
+    process/          processes, address spaces, file descriptors, loading ELF programs
     syscall/          system call dispatch; linux/ has the Linux calls for C programs
     ipc/              pipes, and the registry of the kernel's own services
     sync/             a lock that keeps interrupts off while it is held
