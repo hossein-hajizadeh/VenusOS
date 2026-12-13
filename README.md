@@ -76,7 +76,18 @@ interrupts reach a handler, how memory is mapped, and how a program ends up runn
 It is an educational project, not a production system: it uses one CPU core and has no network
 and no threads for programs.
 
-The name is a tribute to my wife, Venus.
+<div align="center">
+
+## Dedication
+
+To my beloved wife, Venus.
+
+*I built this little world from nothing,*<br>
+*and gave it the name of the one who means everything to me.*
+
+With all my love.
+
+</div>
 
 ## License
 
