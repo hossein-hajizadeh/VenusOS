@@ -80,7 +80,7 @@ and no threads for programs.
 
 ## Dedication
 
-To my beloved wife, Venus.
+To my beloved wife, **Venus**.
 
 *I built this little world from nothing,*<br>
 *and gave it the name of the one who means everything to me.*
