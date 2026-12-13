@@ -1,5 +1,7 @@
 use core::sync::atomic::{AtomicU16, Ordering};
 
+use crate::diagnostics::trace::{self, Level};
+use crate::input::ScreenHooks;
 use crate::ipc::services::{
     self, ServiceDescriptor, ServiceError, ServiceHandle, ServiceId, ServiceMessage,
     ServiceResponse, ServiceResult,
@@ -61,7 +63,35 @@ pub fn init() -> ServiceResult<()> {
     let handle = services::register_service(descriptor)?;
     let id = handle.id().raw();
     SERVICE_ID.store(id, Ordering::Release);
+    crate::input::set_screen_hooks(ScreenHooks {
+        scroll_page,
+        move_pointer,
+    });
+    trace::set_screen(show_log_line);
     Ok(())
+}
+
+fn scroll_page(up: bool) {
+    if up {
+        state::scroll_up_page();
+    } else {
+        state::scroll_down_page();
+    }
+}
+
+/// The mouse pointer is the cell under it with its colours swapped.
+fn move_pointer(from: Option<(usize, usize)>, (row, col): (usize, usize)) {
+    if let Some((row, col)) = from {
+        state::restore_cell(row, col);
+    }
+    state::invert_cell(row, col);
+}
+
+fn show_log_line(level: Level, message: &str) {
+    state::write("[");
+    state::write(level.as_str());
+    state::write("] ");
+    state::write_line(message);
 }
 
 pub(super) fn service_handle() -> Option<ServiceHandle> {

@@ -72,11 +72,11 @@ pub(super) fn hide_cursor() {
     console::with_console(|c| c.hide_cursor());
 }
 
-pub fn invert_cell(row: usize, col: usize) {
+pub(super) fn invert_cell(row: usize, col: usize) {
     console::with_console(|c| c.invert_cell(row, col));
 }
 
-pub fn restore_cell(row: usize, col: usize) {
+pub(super) fn restore_cell(row: usize, col: usize) {
     console::with_console(|c| c.restore_cell(row, col));
 }
 

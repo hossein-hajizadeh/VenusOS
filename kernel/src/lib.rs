@@ -13,6 +13,7 @@ mod bootinfo;
 mod diagnostics;
 mod drivers;
 mod fs;
+mod input;
 mod ipc;
 mod memory;
 mod panic;

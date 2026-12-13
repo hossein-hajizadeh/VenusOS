@@ -1,4 +1,4 @@
-//! The PS/2 keyboard: scan codes in, keys out to the console's input queue.
+//! The PS/2 keyboard: scan codes in, keys out to the input queue.
 //!
 //! - every key a terminal knows: letters with Shift and Caps Lock, Ctrl+letter (the control
 //!   codes 1-26), Esc, F1-F12, the arrow and editing block, the number keypad with Num Lock;
@@ -10,7 +10,10 @@
 mod layout;
 mod scancode;
 
-use crate::{arch, services::console};
+use crate::{
+    arch,
+    input::{self, key},
+};
 
 pub fn init() {
     scancode::reset();
@@ -22,19 +25,19 @@ pub fn handle_byte(byte: u8) {
         return;
     };
     let m = scancode::modifiers();
-    let Some(key) = layout::map(press, &m) else {
+    let Some(pressed) = layout::map(press, &m) else {
         return;
     };
 
-    if m.ctrl && m.alt && key == console::key::DELETE {
+    if m.ctrl && m.alt && pressed == key::DELETE {
         arch::reboot();
     }
-    if m.shift && (key == console::key::PAGE_UP || key == console::key::PAGE_DOWN) {
-        console::scroll_page(key == console::key::PAGE_UP);
+    if m.shift && (pressed == key::PAGE_UP || pressed == key::PAGE_DOWN) {
+        input::scroll_page(pressed == key::PAGE_UP);
         return;
     }
-    if m.alt && key < 0x100 {
-        console::push_input_key(0x1B);
+    if m.alt && pressed < 0x100 {
+        input::push(0x1B);
     }
-    console::push_input_key(key);
+    input::push(pressed);
 }

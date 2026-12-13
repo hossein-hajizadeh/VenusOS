@@ -1,4 +1,4 @@
-use crate::services::console;
+use crate::input;
 
 const WIDTH: usize = 80;
 const HEIGHT: usize = 25;
@@ -31,7 +31,7 @@ pub fn update(dx: i8, dy: i8) {
         let state = &mut STATE;
 
         if !state.visible {
-            console::invert_cell(state.row, state.col);
+            input::move_pointer(None, (state.row, state.col));
             state.visible = true;
         }
 
@@ -73,9 +73,8 @@ pub fn update(dx: i8, dy: i8) {
             return;
         }
 
-        console::restore_cell(state.row, state.col);
+        input::move_pointer(Some((state.row, state.col)), (new_row, new_col));
         state.row = new_row;
         state.col = new_col;
-        console::invert_cell(state.row, state.col);
     }
 }

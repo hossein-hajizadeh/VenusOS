@@ -99,6 +99,7 @@ kernel/
     ipc/              pipes, and the registry of the kernel's own services
     sync/             a lock that keeps interrupts off while it is held
     diagnostics/      the trace log
+    input.rs          the queue of typed keys, between the drivers and the console
     drivers/          serial, keyboard, mouse, timer, real-time clock, PCI, ATA disk, display
     fs/               the file tree (vfs.rs), VenusFS, ISO9660, /dev, /proc, /tmp
     services/         console service, shell and its commands, status bar

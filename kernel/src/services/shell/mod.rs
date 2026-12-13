@@ -35,48 +35,6 @@ pub fn init_runtime() {
     let _ = registry();
 }
 
-/// Execute a command from a string using a temporary console client.
-pub fn execute_command(command: &str) {
-    let command = command.trim();
-    if command.is_empty() {
-        return;
-    }
-
-    let console = match ConsoleClient::connect() {
-        Ok(client) => client,
-        Err(_) => return,
-    };
-
-    registry().execute(command, &console);
-    trace_info!("[SHELL] Executed command: {}", command);
-    scheduler::maybe_yield();
-}
-
-/// Process any serial input waiting in the buffer.
-pub fn process_serial_input() {
-    use crate::drivers::serial;
-
-    let mut command_buffer = String::new();
-
-    while let Some(byte) = serial::try_read_byte() {
-        match byte {
-            b'\n' | b'\r' => {
-                if !command_buffer.trim().is_empty() {
-                    execute_command(&command_buffer);
-                }
-                command_buffer.clear();
-            }
-            b'\x08' | 0x7F => {
-                command_buffer.pop();
-            }
-            byte if byte.is_ascii() && !byte.is_ascii_control() => {
-                command_buffer.push(byte as char);
-            }
-            _ => {}
-        }
-    }
-}
-
 /// Handle a command while reusing the existing console client.
 pub fn handle_command(command: &str, console: &ConsoleClient) {
     registry().execute(command, console);

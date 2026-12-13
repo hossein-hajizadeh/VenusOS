@@ -6,8 +6,9 @@ use core::{
     sync::atomic::{AtomicBool, AtomicU8, AtomicUsize, Ordering},
 };
 
+use spin::Once;
+
 use crate::drivers::serial;
-use crate::services::console;
 
 /// Timer for timestamps - simple counter based implementation
 static TIMESTAMP_COUNTER: AtomicUsize = AtomicUsize::new(0);
@@ -142,6 +143,16 @@ pub fn set_level(level: Level) {
     LOG_LEVEL.store(level as u8, Ordering::Relaxed);
 }
 
+/// Shows a log line on the screen.
+pub type ScreenSink = fn(Level, &str);
+
+static SCREEN: Once<ScreenSink> = Once::new();
+
+/// The console gives itself here, so that logging does not depend on it.
+pub fn set_screen(sink: ScreenSink) {
+    SCREEN.call_once(|| sink);
+}
+
 pub fn set_console_log_enabled(enabled: bool) {
     CONSOLE_LOG_ENABLED.store(enabled, Ordering::Relaxed);
 }
@@ -169,10 +180,9 @@ pub fn log(level: Level, args: fmt::Arguments<'_>) {
     if CONSOLE_LOG_ENABLED.load(Ordering::Relaxed)
         && level as u8 <= CONSOLE_LEVEL.load(Ordering::Relaxed)
     {
-        console::write("[");
-        console::write(level.as_str());
-        console::write("] ");
-        console::write_line(message.as_str());
+        if let Some(show) = SCREEN.get() {
+            show(level, message.as_str());
+        }
     }
     LOG_BUFFER.push(level, &message);
 }

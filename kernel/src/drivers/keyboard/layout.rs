@@ -1,9 +1,9 @@
 //! The US keyboard layout: which key a scan code is, with Shift, Ctrl, Caps Lock and Num Lock
 //! taken into account. A key that types a character gives that byte; the others give one of
-//! the codes in `console::key`.
+//! the codes in `input::key`.
 
 use super::scancode::{Modifiers, Press};
-use crate::services::console::key;
+use crate::input::key;
 
 /// The key that `press` stands for, or None for a key that does nothing.
 pub fn map(press: Press, m: &Modifiers) -> Option<u16> {

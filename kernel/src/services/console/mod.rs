@@ -9,13 +9,10 @@ mod style;
 use crate::bootinfo::FramebufferInfo;
 pub use client::ConsoleClient;
 pub use input::{
-    clear_history, discard_input, has_input, history_entries, key, push_history, push_input_char,
-    push_input_key, read_key, read_line_plain, register_completion, scroll_page, LINE_END_OF_INPUT,
-    LINE_INTERRUPTED,
+    clear_history, history_entries, push_history, read_line_plain, register_completion,
+    LINE_END_OF_INPUT, LINE_INTERRUPTED,
 };
 pub use service::init;
-pub use state::invert_cell;
-pub use state::restore_cell;
 
 pub fn client() -> Option<ConsoleClient> {
     ConsoleClient::connect().ok()
@@ -37,8 +34,4 @@ pub fn size() -> (usize, usize) {
 
 pub fn write(text: &str) {
     state::write(text);
-}
-
-pub fn write_line(text: &str) {
-    state::write_line(text);
 }

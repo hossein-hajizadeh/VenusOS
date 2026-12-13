@@ -27,7 +27,14 @@
 
 use alloc::vec::Vec;
 
-use crate::{drivers::timer, process, scheduler, services::console, sync::IrqMutex, trace_info};
+use crate::{
+    drivers::timer,
+    input::{self, key},
+    process, scheduler,
+    services::console,
+    sync::IrqMutex,
+    trace_info,
+};
 
 use super::{user, user::SysResult, ENOTTY};
 
@@ -180,7 +187,7 @@ pub fn read(out: &mut [u8]) -> usize {
 /// typed and not read yet (`poll`, `select`). In canonical mode the read then waits for the rest
 /// of the line: the line is edited while `read` runs, so before that a key is all there is.
 pub fn has_input() -> bool {
-    with_terminal(|terminal| !terminal.pending.is_empty()) || console::has_input()
+    with_terminal(|terminal| !terminal.pending.is_empty()) || input::has_input()
 }
 
 /// Canonical mode: one line, with its `\n`. If `out` is shorter than the line, the rest comes
@@ -269,25 +276,23 @@ fn next_key(settings: &Settings) -> Option<u8> {
     {
         return Some(byte);
     }
-    let key = console::read_key()?;
+    let key = input::read_key()?;
     if key == KEY_CTRL_C as u16 && settings.has(ISIG) {
         interrupted();
     }
     let byte = key as u8;
     let sequence: &[u8] = match key {
-        console::key::UP => b"\x1b[A",
-        console::key::DOWN => b"\x1b[B",
-        console::key::RIGHT => b"\x1b[C",
-        console::key::LEFT => b"\x1b[D",
-        console::key::HOME => b"\x1b[H",
-        console::key::END => b"\x1b[F",
-        console::key::INSERT => b"\x1b[2~",
-        console::key::DELETE => b"\x1b[3~",
-        console::key::PAGE_UP => b"\x1b[5~",
-        console::key::PAGE_DOWN => b"\x1b[6~",
-        k if k >= console::key::F1 && k < console::key::F1 + 12 => {
-            FUNCTION_KEYS[(k - console::key::F1) as usize]
-        }
+        key::UP => b"\x1b[A",
+        key::DOWN => b"\x1b[B",
+        key::RIGHT => b"\x1b[C",
+        key::LEFT => b"\x1b[D",
+        key::HOME => b"\x1b[H",
+        key::END => b"\x1b[F",
+        key::INSERT => b"\x1b[2~",
+        key::DELETE => b"\x1b[3~",
+        key::PAGE_UP => b"\x1b[5~",
+        key::PAGE_DOWN => b"\x1b[6~",
+        k if k >= key::F1 && k < key::F1 + 12 => FUNCTION_KEYS[(k - key::F1) as usize],
         k if k >= 0x100 => return None,
         // Enter sends CR; ICRNL (on unless the program clears it) turns it into LF.
         _ if byte == b'\n' && settings.iflag & ICRNL == 0 => b"\r",
@@ -333,7 +338,7 @@ pub fn ioctl(request: u64, arg: u64) -> SysResult<i64> {
             let settings = Settings::from_bytes(user::bytes(arg, TERMIOS_SIZE as u64)?);
             if request == TCSETSF {
                 // "flush": throw away what was typed but not read yet
-                console::discard_input();
+                input::discard();
             }
             with_terminal(|terminal| {
                 terminal.settings = settings;

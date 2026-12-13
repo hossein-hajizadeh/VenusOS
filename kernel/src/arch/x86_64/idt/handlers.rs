@@ -9,9 +9,7 @@ use crate::{
     },
     drivers::{ps2, serial, timer},
     memory::mem,
-    process,
-    services::shell,
-    trace_error, trace_info,
+    process, trace_error, trace_info,
 };
 
 /// Helper function for CPU halt loop
@@ -87,7 +85,6 @@ pub extern "x86-interrupt" fn mouse_irq(_stack: InterruptStackFrame) {
 /// Serial interrupt handler
 pub extern "x86-interrupt" fn serial_irq(_stack: InterruptStackFrame) {
     serial::handle_interrupt();
-    shell::process_serial_input();
     local_apic::eoi();
 }
 

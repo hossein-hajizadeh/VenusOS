@@ -4,7 +4,7 @@ use core::{
     sync::atomic::{AtomicBool, Ordering},
 };
 
-use crate::services::console;
+use crate::input;
 use x86_64::instructions::interrupts;
 
 const COM1_PORT: u16 = 0x3F8;
@@ -80,11 +80,11 @@ unsafe fn inb(port: u16) -> u8 {
 
 pub fn handle_interrupt() {
     while let Some(byte) = try_read_byte() {
-        console::push_input_char(byte);
+        input::push(byte as u16);
     }
 }
 
-pub fn try_read_byte() -> Option<u8> {
+fn try_read_byte() -> Option<u8> {
     unsafe {
         if inb(REG_LINE_STATUS) & 0x01 != 0 {
             Some(inb(REG_DATA))
@@ -116,7 +116,9 @@ impl SerialGuard {
         {
             spin_loop();
         }
-        Self { interrupts_were_enabled }
+        Self {
+            interrupts_were_enabled,
+        }
     }
 }
 

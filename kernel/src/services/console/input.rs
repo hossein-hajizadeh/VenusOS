@@ -1,27 +1,11 @@
+//! Reading a line: editing, history and completion.
+
 use alloc::string::String;
-use core::hint::spin_loop;
-use core::sync::atomic::{AtomicBool, Ordering};
 
-use crate::services::console::state;
-
-/// What the input queue holds: a typed byte (0-255: characters, and the control codes of
-/// Ctrl+letter, Esc, Enter, Tab, Backspace), or one of these keys that type nothing.
-/// A program in raw mode gets them as the escape sequences a Linux terminal sends (see
-/// `syscall::linux::terminal`).
-pub mod key {
-    pub const UP: u16 = 0x100;
-    pub const DOWN: u16 = 0x101;
-    pub const LEFT: u16 = 0x102;
-    pub const RIGHT: u16 = 0x103;
-    pub const HOME: u16 = 0x104;
-    pub const END: u16 = 0x105;
-    pub const INSERT: u16 = 0x106;
-    pub const DELETE: u16 = 0x107;
-    pub const PAGE_UP: u16 = 0x108;
-    pub const PAGE_DOWN: u16 = 0x109;
-    /// F1 to F12 are `F1` to `F1 + 11`.
-    pub const F1: u16 = 0x110;
-}
+use crate::{
+    input::{self, key},
+    services::console::state,
+};
 
 /// Ctrl+letter, as the keyboard sends it.
 const fn ctrl(letter: u8) -> u16 {
@@ -46,33 +30,7 @@ const TAB: u16 = b'\t' as u16;
 pub const LINE_INTERRUPTED: u8 = 0x03;
 pub const LINE_END_OF_INPUT: u8 = 0x04;
 
-const INPUT_QUEUE_SIZE: usize = 256;
-
-static INPUT_LOCK: AtomicBool = AtomicBool::new(false);
-static mut INPUT_BUFFER: [u16; INPUT_QUEUE_SIZE] = [0; INPUT_QUEUE_SIZE];
-static mut INPUT_HEAD: usize = 0;
-static mut INPUT_TAIL: usize = 0;
-
 // PUBLIC API
-
-/// A byte that arrived on the serial port: it goes in as typed.
-pub fn push_input_char(byte: u8) {
-    input_enqueue(byte as u16);
-}
-
-/// A key from the keyboard: a byte, or one of the codes in [`key`].
-pub fn push_input_key(key: u16) {
-    input_enqueue(key);
-}
-
-/// Scroll the screen back (`up`) or forward one page.
-pub fn scroll_page(up: bool) {
-    if up {
-        state::scroll_up_page();
-    } else {
-        state::scroll_down_page();
-    }
-}
 
 pub fn push_history(command: &str) {
     history::push(command);
@@ -112,24 +70,6 @@ pub fn read_line(prompt: &str, buffer: &mut [u8]) -> usize {
 /// [`LINE_END_OF_INPUT`]; nothing typed can be those bytes.
 pub fn read_line_plain(buffer: &mut [u8]) -> usize {
     read_into("", buffer, false)
-}
-
-/// The next key typed, if one is waiting: no waiting, no echo, no line editing. For a program
-/// that reads single keys (a terminal in raw mode): a byte, or one of the codes in [`key`].
-pub fn read_key() -> Option<u16> {
-    input_dequeue()
-}
-
-/// True if a key was typed and not read yet. Nothing is taken from the queue.
-pub fn has_input() -> bool {
-    let mut waiting = false;
-    with_input_queue(|head, tail, _| waiting = *head != *tail);
-    waiting
-}
-
-/// Throw away the keys typed but not read yet.
-pub fn discard_input() {
-    while input_dequeue().is_some() {}
 }
 
 // INTERNAL
@@ -219,7 +159,7 @@ fn read_into(prompt: &str, buffer: &mut [u8], interactive: bool) -> usize {
 
     loop {
         state::show_cursor();
-        let key = read_key_blocking();
+        let key = input::wait_key();
         state::hide_cursor();
         match key {
             ENTER => {
@@ -366,71 +306,6 @@ fn move_right(cells: usize) {
     for _ in 0..cells {
         state::cursor_right();
     }
-}
-
-/// Wait for the next key. This also runs inside a system call, where the CPU has turned
-/// interrupts off; they are switched on while waiting (otherwise the key could never arrive)
-/// and the previous state is restored afterwards.
-fn read_key_blocking() -> u16 {
-    use x86_64::instructions::interrupts;
-    let were_enabled = interrupts::are_enabled();
-    let key = loop {
-        if let Some(key) = input_dequeue() {
-            break key;
-        }
-        interrupts::enable_and_hlt();
-    };
-    if !were_enabled {
-        interrupts::disable();
-    }
-    key
-}
-
-fn input_enqueue(key: u16) {
-    with_input_queue(|head, tail, buffer| {
-        let next = (*head + 1) % INPUT_QUEUE_SIZE;
-        if next != *tail {
-            buffer[*head] = key;
-            *head = next;
-        }
-    });
-}
-
-fn input_dequeue() -> Option<u16> {
-    let mut result = None;
-    with_input_queue(|head, tail, buffer| {
-        if *tail != *head {
-            result = Some(buffer[*tail]);
-            *tail = (*tail + 1) % INPUT_QUEUE_SIZE;
-        }
-    });
-    result
-}
-
-/// The keyboard interrupt also takes this lock, so interrupts stay off while it is held
-/// (same reason as the console lock).
-fn with_input_queue<F>(f: F)
-where
-    F: FnOnce(&mut usize, &mut usize, &mut [u16; INPUT_QUEUE_SIZE]),
-{
-    x86_64::instructions::interrupts::without_interrupts(|| {
-        while INPUT_LOCK
-            .compare_exchange(false, true, Ordering::Acquire, Ordering::Relaxed)
-            .is_err()
-        {
-            spin_loop();
-        }
-
-        unsafe {
-            f(
-                &mut *core::ptr::addr_of_mut!(INPUT_HEAD),
-                &mut *core::ptr::addr_of_mut!(INPUT_TAIL),
-                &mut *core::ptr::addr_of_mut!(INPUT_BUFFER),
-            );
-        }
-
-        INPUT_LOCK.store(false, Ordering::Release);
-    })
 }
 
 mod history {
