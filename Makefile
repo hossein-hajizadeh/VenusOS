@@ -53,7 +53,7 @@ WASM_APPS_DIR = $(EXAMPLES)/rust-wasm/target/wasm32-wasip1/release
 # C# programs (examples/csharp/<name>/), built with .NET 8 for WebAssembly (WASI). They go
 # on the apps CD in /apps as <name>.dll, and `wasm` runs them with .NET's runtime, dotnet.wasm, which goes in
 # /dotnet with the libraries they use. Needs the .NET SDK with the wasi-experimental-net8
-# workload (see the README); without `dotnet`, the apps CD has no C# programs.
+# workload (see docs/building.md); without `dotnet`, the apps CD has no C# programs.
 CS_APPS      = cscalc
 DOTNET_ROOT ?= $(HOME)/.dotnet
 DOTNET      ?= $(firstword $(shell command -v dotnet) $(wildcard $(DOTNET_ROOT)/dotnet))
