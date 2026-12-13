@@ -1,15 +1,23 @@
+<div align="center">
+
+<img src="docs/logo.png" alt="VenusOS logo" width="160">
+
 # VenusOS
+
+**A 64-bit operating system kernel in Rust that runs C, C++, Rust, C#, JavaScript and WebAssembly
+programs, and compiles C on itself.**
 
 [![build](https://github.com/hossein-hajizadeh/VenusOS/actions/workflows/build.yml/badge.svg)](https://github.com/hossein-hajizadeh/VenusOS/actions/workflows/build.yml)
 [![license: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
-**A 64-bit operating system kernel in Rust that runs C, C++, Rust, C#, JavaScript and WebAssembly
-programs, and compiles C on itself.**
+</div>
 
 ![VenusOS in VMware: pipes, writing and compiling a C program, surviving a crash, JavaScript, WebAssembly, C# and a game](docs/demo.gif)
 
 ## Highlights
 
+- 🔥 **Boots on a real laptop.** VenusOS began as a way to learn, but it is not confined to an
+  emulator: I started it on my own old laptop, and it ran there on the bare hardware.
 - 🦀 **Its own kernel, not a Linux distribution.** About 20,000 lines of Rust and assembly, with
   two small crates as its only dependencies. GRUB loads it; the rest is VenusOS.
 - 🐧 **Runs Linux programs unchanged.** Static C and C++ binaries work as they are, through about
@@ -24,7 +32,7 @@ programs, and compiles C on itself.**
 - 💾 **Its own file system**, VenusFS, next to CDs, files in memory, `/dev` and `/proc` in one tree.
 - 💻 **A real shell**: pipes, redirection, history, tab completion, variables and scripts.
 
-It runs in QEMU and VMware, and has booted on a real laptop.
+For everyday use there are QEMU and VMware, as in the demo above.
 
 ## One line, two languages
 

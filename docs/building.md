@@ -55,7 +55,7 @@ ports are supported. Drives are numbered in this order: IDE 1:0, IDE 1:1, IDE 0:
 
 ## Running on real hardware
 
-Besides QEMU and VMware, VenusOS has also booted and run on a real laptop.
+Besides QEMU and VMware, VenusOS has also booted and run on a real machine, an old laptop of mine.
 
 ## Adding a user program without rebuilding the kernel
 
