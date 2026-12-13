@@ -63,6 +63,9 @@ TCC_ROOT     = $(BUILD_DIR)/tcc_root
 TCC_LIBC     = $(TCC_ROOT)/tcc/musl/lib/libc.a
 MUSL_LIB    ?= /usr/lib/x86_64-linux-musl
 MUSL_INCLUDE ?= /usr/include/x86_64-linux-musl
+# What `make release` makes, and the licences it puts on both CDs (empty in other builds).
+RELEASE_DIR  = $(BUILD_DIR)/release-files
+LICENSES    ?=
 
 BOOT_SRCS    = kernel/src/boot/multiboot2_header.S \
                kernel/src/boot/long_mode.S
@@ -117,6 +120,7 @@ iso: build $(KERNEL_ELF) $(TCC_ROOT)/apps/tcc.elf $(TCC_LIBC) rust-apps
 	echo 'VenusOS CD. Programs in /media/cdrom/apps run by their name, e.g. fib' > iso_root/README.TXT
 	cp -r cd_files/. iso_root/
 	cp -r $(TCC_ROOT)/. iso_root/
+	if [ -n "$(LICENSES)" ]; then cp $(LICENSES) iso_root/; fi
 	cp boot/grub.cfg iso_root/boot/grub/grub.cfg
 	@command -v $(GRUB_MKSTANDALONE) >/dev/null || (echo "Missing $(GRUB_MKSTANDALONE) for UEFI boot; install grub-efi-amd64 (or equivalent)" && exit 1)
 	mkdir -p iso_root/EFI/BOOT
@@ -138,7 +142,20 @@ apps-iso: build $(C_APP_ELFS) $(CPP_APP_ELFS) rust-apps wasm-apps cs-apps
 	for app in $(C_APPS) $(CPP_APPS); do cp $(BUILD_DIR)/c_apps/$$app apps_root/apps/$$app.elf; done
 	for app in $(RUST_APPS); do cp $(RUST_APPS_DIR)/$$app apps_root/apps/$$app.elf; done
 	for app in $(WASM_APPS); do cp $(WASM_APPS_DIR)/$$app.wasm apps_root/apps/$$app.wasm; done
+	if [ -n "$(LICENSES)" ]; then cp $(LICENSES) apps_root/; fi
 	xorriso -as mkisofs -R -V VENUS_APPS -o apps.iso apps_root
+
+# The files of a GitHub release, in $(RELEASE_DIR): both CDs, the licences of the third-party
+# software on them, and the source of GRUB (GPL) and TCC (LGPL), which has to go with them. The
+# C++ programs stay out: they have glibc (LGPL) inside, and its source would have to go along too.
+# Needs Ubuntu, because GRUB's source is looked up by the version of the installed packages.
+release: tcc
+	rm -rf $(RELEASE_DIR) && mkdir -p $(RELEASE_DIR)
+	python3 tools/third_party_licenses.py $(TCC_SRC) "$(if $(DOTNET_WASI),$(DOTNET_ROOT))" $(RELEASE_DIR)/THIRD_PARTY_LICENSES.txt
+	bash tools/third_party_sources.sh $(TCC_SRC) $(TCC_COMMIT) $(RELEASE_DIR)/VenusOS-sources.tar.gz
+	$(MAKE) iso apps-iso CPP_APPS= LICENSES="LICENSE $(RELEASE_DIR)/THIRD_PARTY_LICENSES.txt"
+	cp VenusOS.iso apps.iso $(RELEASE_DIR)/
+	cd $(RELEASE_DIR) && sha256sum * > SHA256SUMS && ls -l
 
 # Boot with the apps CD in a second drive (IDE 0:1)
 run-apps-cd: iso apps-iso $(DISK_IMG)
