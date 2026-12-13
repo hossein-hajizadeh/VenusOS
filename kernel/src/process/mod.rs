@@ -20,7 +20,7 @@ pub use address_space::{
     AddressSpace, AddressSpaceError, DEFAULT_USER_STACK_SIZE, DEFAULT_USER_STACK_TOP,
     USER_STACK_LIMIT, USER_STACK_LOWEST, USER_VIRT_BASE, USER_VIRT_END,
 };
-pub use family::{details, wait, wait_child, WaitError};
+pub use family::{details, end_if_killed, parent, request_kill, wait, wait_child, WaitError};
 use files::Stdio;
 pub use types::{ExitStatus, ProcessError, ProcessId, ProcessInfo, ProcessState};
 
@@ -152,6 +152,14 @@ fn user_entry_info(id: ProcessId) -> Option<(VirtAddr, VirtAddr)> {
         }
     }
     None
+}
+
+/// How many pages of memory process `pid` uses.
+pub fn resident_pages(pid: u16) -> Option<usize> {
+    // With interrupts off the process cannot end while its page tables are read.
+    x86_64::instructions::interrupts::without_interrupts(|| {
+        lookup(ProcessId::new(pid)).map(|record| record.address_space.resident_pages())
+    })
 }
 
 /// The first page above the current process's program, where its heap starts.

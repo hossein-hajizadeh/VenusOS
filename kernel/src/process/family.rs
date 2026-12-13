@@ -37,6 +37,9 @@ struct Family {
 /// Ended programs nobody waits for are dropped, oldest first, past this many.
 const MAX_ENDED: usize = 32;
 
+/// Programs that are to end, with their exit code (see `request_kill`).
+static KILLS: IrqMutex<Vec<(u16, i32)>> = IrqMutex::new(Vec::new());
+
 static FAMILY: IrqMutex<Family> = IrqMutex::new(Family {
     running: Vec::new(),
     ended: Vec::new(),
@@ -54,6 +57,7 @@ pub(super) fn started(pid: u16, parent: u16, name: &str, cwd: &str) {
 
 /// Note that a program ended with `code`, for its parent's `wait`.
 pub(super) fn ended(pid: u16, code: i32) {
+    KILLS.lock().retain(|(id, _)| *id != pid);
     let mut family = FAMILY.lock();
     let Some(index) = family.running.iter().position(|r| r.pid == pid) else {
         return;
@@ -93,6 +97,36 @@ pub fn details(pid: u16) -> Option<(String, String)> {
         .iter()
         .find(|r| r.pid == pid)
         .map(|r| (r.name.clone(), r.cwd.clone()))
+}
+
+/// Ask for program `pid` to end with exit code `code`. It ends itself, in `end_if_killed`,
+/// because only it can let go of what it holds. False if no such program runs.
+pub fn request_kill(pid: u16, code: i32) -> bool {
+    if details(pid).is_none() {
+        return false;
+    }
+    let mut kills = KILLS.lock();
+    if !kills.iter().any(|(id, _)| *id == pid) {
+        kills.push((pid, code));
+    }
+    true
+}
+
+/// End the current process if something asked for that. Called where a program can stop: when
+/// a timer tick interrupts its own code, and after each wait in a system call.
+pub fn end_if_killed() {
+    if KILLS.lock().is_empty() {
+        return;
+    }
+    let pid = super::get_current_pid();
+    let code = KILLS
+        .lock()
+        .iter()
+        .find(|(id, _)| Some(*id) == pid)
+        .map(|(_, code)| *code);
+    if let Some(code) = code {
+        super::process_exit(code);
+    }
 }
 
 /// Why a `wait` cannot wait.

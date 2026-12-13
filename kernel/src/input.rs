@@ -74,7 +74,8 @@ pub fn wait_key() -> u16 {
         if let Some(key) = read_key() {
             break key;
         }
-        interrupts::enable_and_hlt();
+        crate::scheduler::halt();
+        crate::process::end_if_killed();
     };
     if !were_enabled {
         interrupts::disable();

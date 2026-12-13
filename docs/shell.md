@@ -54,6 +54,23 @@ caught (`kernel/src/services/console/capture.rs`) and goes to the file or the ne
 come first in a line but not after a `|`. `cat`, `grep`, `wc`, `sort`, `head` and `more` are
 small Rust programs in `userland/utilities/`.
 
+## Programs in the background
+
+```
+js -e "while (1);" &         # & at the end: the shell does not wait; it shows the program's id
+top                          # the running programs, their CPU time and memory; q stops
+kill 2                       # end program 2
+```
+
+A program in the background gets no input (its fd 0 is `/dev/null`), so the keyboard stays the
+shell's; its output still goes to the screen unless the line sends it somewhere else. Commands of
+the shell itself and scripts cannot run in the background. At most eight tasks exist at once, the
+shell among them.
+
+`top` reads `/proc/stat` and `/proc/<pid>/stat`, which have Linux's format. The kernel reads the
+processor's cycle counter at every task switch, so short turns count too
+(`kernel/src/scheduler/accounting.rs`).
+
 ## Variables and scripts
 
 ```

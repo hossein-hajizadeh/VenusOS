@@ -8,8 +8,8 @@ mod test;
 mod vars;
 
 pub use app::{
-    default_stdio, finish, is_script, run_program, start_program, AppCommand, Launch, PathCommand,
-    WelcomeAppCommand,
+    default_stdio, finish, is_script, run_program, start_program, AppCommand, KillCommand, Launch,
+    PathCommand, WelcomeAppCommand,
 };
 pub use debug::DebugCommand;
 pub use fs::{CdCommand, FileShortcut, FsCommand, PwdCommand};
@@ -25,6 +25,7 @@ use crate::services::shell::registry::CommandRegistry;
 pub fn init_commands(registry: &mut CommandRegistry) {
     registry.register(AppCommand);
     registry.register(WelcomeAppCommand);
+    registry.register(KillCommand);
     registry.register(DebugCommand);
     registry.register(FsCommand);
     for shortcut in FileShortcut::ALL {

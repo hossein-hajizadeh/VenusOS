@@ -24,6 +24,10 @@ pub struct Task {
     pub fs_base: u64,
     /// The SSE and x87 registers of a user task while it is not running.
     pub fpu: FpuState,
+    /// CPU time so far, and when the part not counted yet began (see `accounting`).
+    pub cpu_cycles: u64,
+    pub run_start: u64,
+    pub halted: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

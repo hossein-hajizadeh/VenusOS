@@ -1,4 +1,4 @@
-//! Running a command line with `|`, `<`, `>` or `>>` (see `line.rs`).
+//! Running a command line with `|`, `<`, `>`, `>>` or `&` (see `line.rs`).
 //!
 //! The programs of a line all start before the shell waits for any of them, joined by pipes
 //! (`ipc::pipe`): each one's fd 1 is the next one's fd 0, so they run side by side and
@@ -24,9 +24,15 @@ use crate::{
     services::console::{capture, ConsoleClient},
 };
 
-/// Run the commands of one line.
-pub fn run(registry: &CommandRegistry, stages: &[Stage], console: &ConsoleClient) {
-    if let Err(err) = check(registry, stages) {
+/// Run the commands of one line. In the background the shell does not wait for them, and they
+/// get no input unless the line gives it: the keyboard stays the shell's.
+pub fn run(
+    registry: &CommandRegistry,
+    stages: &[Stage],
+    background: bool,
+    console: &ConsoleClient,
+) {
+    if let Err(err) = check(registry, stages, background) {
         console.write_line(&format!("Error: {}", err));
         return;
     }
@@ -40,6 +46,7 @@ pub fn run(registry: &CommandRegistry, stages: &[Stage], console: &ConsoleClient
 
     let mut input = match &stages[0].input {
         Some(path) => Stdio::read_file(path),
+        None if background => Stdio::read_file("/dev/null"),
         None => Stdio::Terminal,
     };
     // The pipe ends the shell holds until every program has started, so that no program sees
@@ -110,12 +117,16 @@ pub fn run(registry: &CommandRegistry, stages: &[Stage], console: &ConsoleClient
         pipe::close(id, writer);
     }
     for (name, handle) in started {
-        commands::finish(name, handle, console);
+        if background {
+            console.write_line(&format!("[{}] {}", handle.id().raw(), name));
+        } else {
+            commands::finish(name, handle, console);
+        }
     }
 }
 
 /// Refuse what cannot work, before anything runs.
-fn check(registry: &CommandRegistry, stages: &[Stage]) -> Result<(), String> {
+fn check(registry: &CommandRegistry, stages: &[Stage], background: bool) -> Result<(), String> {
     let last = stages.len() - 1;
     for (i, stage) in stages.iter().enumerate() {
         let name = stage.words[0].as_str();
@@ -127,6 +138,12 @@ fn check(registry: &CommandRegistry, stages: &[Stage]) -> Result<(), String> {
         if i < last && stage.output.is_some() {
             return Err(String::from(
                 "only the last command can write to a file with `>` or `>>`",
+            ));
+        }
+        if background && runs_in_shell(registry, name) {
+            return Err(format!(
+                "{} runs inside the shell, so it cannot run in the background",
+                name
             ));
         }
         if runs_in_shell(registry, name) && (i > 0 || stage.input.is_some()) {

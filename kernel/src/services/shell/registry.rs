@@ -58,8 +58,8 @@ impl CommandRegistry {
     /// split into words (quotes, wildcards) and commands joined by `|` (see `line.rs`).
     pub fn execute(&self, command_line: &str, console: &ConsoleClient) -> bool {
         let command_line = super::env::expand(command_line);
-        let stages = match super::line::parse(&command_line) {
-            Ok(stages) => stages,
+        let (stages, background) = match super::line::parse(&command_line) {
+            Ok(parsed) => parsed,
             Err(err) => {
                 console.write_line(&format!("Error: {}", err));
                 return true;
@@ -67,10 +67,10 @@ impl CommandRegistry {
         };
         match stages.as_slice() {
             [] => {}
-            [stage] if stage.input.is_none() && stage.output.is_none() => {
+            [stage] if stage.input.is_none() && stage.output.is_none() && !background => {
                 self.run_words(&stage.words, console)
             }
-            _ => super::pipeline::run(self, &stages, console),
+            _ => super::pipeline::run(self, &stages, background, console),
         }
         true
     }

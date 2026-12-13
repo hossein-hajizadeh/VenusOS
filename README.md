@@ -30,7 +30,8 @@ programs, and compiles C on itself.**
   fails, the system goes on.
 - ⚡ **Preemptive multitasking**, 4-level paging, APIC interrupts, pipes between processes.
 - 💾 **Its own file system**, VenusFS, next to CDs, files in memory, `/dev` and `/proc` in one tree.
-- 💻 **A real shell**: pipes, redirection, history, tab completion, variables and scripts.
+- 💻 **A real shell**: pipes, redirection, history, tab completion, variables and
+  scripts, programs in the background, and `top` to watch them.
 
 For everyday use there are QEMU and VMware, as in the demo above.
 

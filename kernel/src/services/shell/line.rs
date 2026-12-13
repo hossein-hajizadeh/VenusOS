@@ -11,6 +11,7 @@
 //! - `> file` sends a command's output to the file (emptied first), `>> file` adds it at the
 //!   end, `< file` takes the input from the file. The operator may touch the word
 //!   (`fs ls>list.txt`).
+//! - `&` at the end runs the line in the background: the shell does not wait for it.
 //!
 //! Variables (`$NAME`) are put in before this, on the whole line, so a variable may also hold
 //! a `|` or a `>`.
@@ -35,10 +36,12 @@ enum Token {
     Input,
     Output,
     Append,
+    Background,
 }
 
-/// The commands of `line`, in order; more than one if it has `|`.
-pub fn parse(line: &str) -> Result<Vec<Stage>, String> {
+/// The commands of `line`, in order; more than one if it has `|`. True if it ends with `&`.
+pub fn parse(line: &str) -> Result<(Vec<Stage>, bool), String> {
+    let mut background = false;
     let mut stages = Vec::new();
     let mut stage = Stage {
         words: Vec::new(),
@@ -69,6 +72,13 @@ pub fn parse(line: &str) -> Result<Vec<Stage>, String> {
                     },
                 ));
             }
+            Token::Background => {
+                if tokens.next().is_some() {
+                    return Err(String::from("`&` goes at the end of a line"));
+                }
+                background = true;
+                break;
+            }
             redirect => {
                 let (symbol, what) = match redirect {
                     Token::Input => ("<", "read"),
@@ -94,10 +104,13 @@ pub fn parse(line: &str) -> Result<Vec<Stage>, String> {
         if stage.input.is_some() || stage.output.is_some() {
             return Err(String::from("no command to redirect"));
         }
+        if background {
+            return Err(String::from("no command to run in the background"));
+        }
     } else {
         stages.push(stage);
     }
-    Ok(stages)
+    Ok((stages, background))
 }
 
 fn tokenize(line: &str) -> Result<Vec<Token>, String> {
@@ -110,6 +123,7 @@ fn tokenize(line: &str) -> Result<Vec<Token>, String> {
         let operator = match c {
             '|' => Some(Token::Pipe),
             '<' => Some(Token::Input),
+            '&' => Some(Token::Background),
             '>' if chars.peek() == Some(&'>') => {
                 chars.next();
                 Some(Token::Append)

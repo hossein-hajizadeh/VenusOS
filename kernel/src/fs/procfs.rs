@@ -9,8 +9,10 @@
 //! | `meminfo`            | physical memory, all and free                         |
 //! | `cpuinfo`            | the processor's maker and model (from `cpuid`)        |
 //! | `mounts`             | the mount table: what is mounted where                |
+//! | `stat`               | timer ticks (100 a second) in programs, and idle      |
 //! | `<pid>/status`       | one process: name, id, the folder it started in       |
-//! | `self/status`        | the same for the process that reads it                |
+//! | `<pid>/stat`         | its state, parent, CPU time and memory, as on Linux   |
+//! | `self/...`           | the same for the process that reads it                |
 
 use alloc::{
     format,
@@ -22,18 +24,23 @@ use crate::{
     drivers::timer,
     fs::{vfs, vfs::FileSystem, Entry, Error, Stat},
     memory::frames,
-    process,
+    process, scheduler,
 };
 
 pub struct ProcFs;
 
-const FILES: [&str; 5] = ["uptime", "version", "meminfo", "cpuinfo", "mounts"];
+const FILES: [&str; 6] = ["uptime", "version", "meminfo", "cpuinfo", "mounts", "stat"];
+const PROCESS_FILES: [&str; 2] = ["status", "stat"];
 
 /// The text of file `path`, or None if there is no such file.
 fn contents(path: &str) -> Option<String> {
     let name = path.trim_start_matches('/');
     if let Some((pid, file)) = name.split_once('/') {
-        return (file == "status").then(|| process_status(pid)).flatten();
+        return match file {
+            "status" => process_status(pid),
+            "stat" => process_stat(pid),
+            _ => None,
+        };
     }
     Some(match name {
         "uptime" => {
@@ -50,6 +57,11 @@ fn contents(path: &str) -> Option<String> {
             frames::remaining_frames() * 4
         ),
         "cpuinfo" => cpuinfo(),
+        // The kernel's own tasks (the shell) poll while they wait, so their time is in "idle".
+        "stat" => {
+            let (user, idle) = scheduler::user_and_idle_ticks();
+            format!("cpu  {} 0 0 {} 0 0 0 0 0 0\n", user, idle)
+        }
         "mounts" => {
             let mut text = String::new();
             for (source, point, kind) in vfs::mounts() {
@@ -65,12 +77,40 @@ fn contents(path: &str) -> Option<String> {
     })
 }
 
-/// `/proc/<pid>/status`; `self` is the process that reads it.
+/// The folder name `pid` as a number; `self` is the process that reads it.
+fn parse_pid(pid: &str) -> Option<u16> {
+    match pid {
+        "self" => process::get_current_pid(),
+        number => number.parse().ok(),
+    }
+}
+
+/// `/proc/<pid>/stat`: Linux's 52 fields on one line. VenusOS fills in the id, the name, the
+/// state, the parent, the CPU time (field 14) and the pages in memory (field 24).
+fn process_stat(pid: &str) -> Option<String> {
+    let pid = parse_pid(pid)?;
+    let (name, _) = process::details(pid)?;
+    let (ticks, runs) = scheduler::usage(pid)?;
+    let state = if runs { 'R' } else { 'S' };
+    let parent = process::parent(pid).unwrap_or(0);
+    let pages = process::resident_pages(pid)?;
+    let mut text = format!("{} ({}) {} {}", pid, name, state, parent);
+    for field in 5..=52 {
+        let value = match field {
+            14 => ticks,
+            20 => 1, // threads
+            24 => pages as u64,
+            _ => 0,
+        };
+        text.push_str(&format!(" {}", value));
+    }
+    text.push('\n');
+    Some(text)
+}
+
+/// `/proc/<pid>/status`.
 fn process_status(pid: &str) -> Option<String> {
-    let pid: u16 = match pid {
-        "self" => process::get_current_pid()?,
-        number => number.parse().ok()?,
-    };
+    let pid = parse_pid(pid)?;
     let (name, cwd) = process::details(pid)?;
     Some(format!("Name:\t{}\nPid:\t{}\nCwd:\t{}\n", name, pid, cwd))
 }
@@ -130,7 +170,7 @@ impl FileSystem for ProcFs {
             size: 0,
         };
         if is_process_dir(name) {
-            return Ok(alloc::vec![file("status")]);
+            return Ok(PROCESS_FILES.iter().map(|name| file(name)).collect());
         }
         if !name.is_empty() {
             return Err(Error::NotADirectory);

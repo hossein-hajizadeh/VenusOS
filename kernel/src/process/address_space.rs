@@ -84,6 +84,26 @@ impl AddressSpace {
         freed + 1
     }
 
+    /// The pages of memory in user space, without the page tables themselves.
+    pub fn resident_pages(&self) -> usize {
+        fn count(frame: PhysFrame, level: u8) -> usize {
+            let table = unsafe { &*pml4_ptr(frame) };
+            let entries = table.iter().filter(|e| !e.is_unused());
+            if level == 1 {
+                return entries.count();
+            }
+            entries
+                .map(|e| count(PhysFrame::containing_address(e.addr()), level - 1))
+                .sum()
+        }
+        let pml4 = unsafe { &*pml4_ptr(self.root) };
+        pml4.iter()
+            .take(KERNEL_PML4_BASE)
+            .filter(|e| !e.is_unused() && e.flags().contains(PageTableFlags::USER_ACCESSIBLE))
+            .map(|e| count(PhysFrame::containing_address(e.addr()), 3))
+            .sum()
+    }
+
     pub fn cr3_frame(&self) -> PhysFrame {
         self.root
     }

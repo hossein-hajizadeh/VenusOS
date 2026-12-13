@@ -1,6 +1,6 @@
 use crate::arch::x86_64::fpu;
 use crate::process::AddressSpace;
-use crate::scheduler::{TaskState, CURRENT_TASK, NEED_RESCHED, READY_QUEUE, TASKS};
+use crate::scheduler::{accounting, TaskState, CURRENT_TASK, NEED_RESCHED, READY_QUEUE, TASKS};
 use x86_64::VirtAddr;
 
 pub fn schedule(requeue_current: bool) {
@@ -120,6 +120,7 @@ pub unsafe fn switch_to(prev: Option<usize>, next: usize) {
     // The floating point registers of a user program that stops (kernel tasks do not use
     // them, see arch::x86_64::fpu).
     if let Some(task) = prev.and_then(|id| TASKS[id].as_mut()) {
+        accounting::charge(task);
         if task.is_user_mode {
             fpu::save(&mut task.fpu);
         }
@@ -140,6 +141,7 @@ pub unsafe fn switch_to(prev: Option<usize>, next: usize) {
         }
         task.state = TaskState::Running;
         task.wake_tick = None;
+        accounting::begin(task);
         task.stack_ptr
     };
 

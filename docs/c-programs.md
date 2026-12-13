@@ -63,16 +63,16 @@ What a C program gets:
   `sched_yield` gives the CPU to the next task.
 - **System**: `uname` says VenusOS; `sysinfo` gives the memory and the uptime, `getppid` the
   process that started this one, and `sched_getaffinity` one CPU (runtimes size their thread
-  pools by it). `times` counts clock ticks since boot; the CPU time of each process is not
-  counted, so it and `getrusage` say 0.
+  pools by it). `times` counts clock ticks since boot; it and `getrusage` give the CPU
+  time of the process, but not that of its children.
 - **Memory**: `brk` for the heap and anonymous `mmap`/`munmap`, which is what `malloc` uses.
   The stack grows as it is used, up to 8 MiB as on Linux.
 - **Memory protection**: `mprotect` (glibc makes part of its data read-only after start-up).
 - **Start and end**: the Linux start-up stack (`argc`, `argv`, the environment, the auxiliary vector), every
   register zero at entry, `arch_prctl` for the thread pointer, `exit`/`exit_group`.
 - **The rest glibc asks for**: `getrandom`, `prlimit64`, `futex` (one thread, so nothing ever waits),
-  `rt_sigaction`/`rt_sigprocmask` (accepted, but no signal ever comes), `kill`/`tgkill` to itself
-  (ends the program with 128 + the signal, so `abort()` gives 134), `gettid`, `getuid` and friends
+  `rt_sigaction`/`rt_sigprocmask` (accepted, but no signal ever comes), `kill`/`tgkill`
+  (always end the program, with 128 + the signal, so `abort()` gives 134), `gettid`, `getuid` and friends
   (always 0).
 
 Any other call returns `-ENOSYS` (libc reports "Function not implemented") and is written to the

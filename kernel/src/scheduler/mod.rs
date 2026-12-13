@@ -7,6 +7,7 @@ use x86_64::instructions::{hlt, interrupts};
 
 use crate::process::ProcessHandle;
 
+mod accounting;
 mod context;
 mod queue;
 mod schedule;
@@ -14,6 +15,7 @@ mod spawn;
 mod task;
 mod timer;
 
+pub use accounting::{halt, usage, user_and_idle_ticks};
 pub use spawn::{spawn, spawn_user};
 pub use task::{TaskId, TaskState};
 
@@ -52,6 +54,7 @@ pub fn init() {
 }
 
 pub fn start() -> ! {
+    accounting::start();
     STARTED.store(true, Ordering::Release);
     interrupts::without_interrupts(|| unsafe {
         if READY_QUEUE.is_empty() {
@@ -90,6 +93,7 @@ pub fn block_current() {
 pub fn sleep(delay_ticks: u64) {
     let wake_at = timer::ticks().saturating_add(delay_ticks);
     schedule::block_current_internal(Some(wake_at));
+    crate::process::end_if_killed();
 }
 
 pub fn preempt() {

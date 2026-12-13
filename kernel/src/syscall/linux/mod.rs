@@ -278,7 +278,7 @@ pub fn handle(number: u64, args: &[u64; 6]) -> i64 {
         SYS_STATFS => files::statfs(a0, a1),
         SYS_FSTATFS => files::fstatfs(a0, a1),
         SYS_TIMES => time::times(a0),
-        SYS_GETRUSAGE => time::getrusage(a1),
+        SYS_GETRUSAGE => time::getrusage(a0, a1),
         // Copying without going through the program; Rust's io::copy tries these first and
         // reads and writes itself when they fail, so they fail without a warning.
         SYS_SENDFILE | SYS_SPLICE | SYS_COPY_FILE_RANGE => Err(ENOSYS),

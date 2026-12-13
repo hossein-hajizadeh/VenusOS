@@ -38,7 +38,7 @@
   | `/media/cdrom0`, `/media/cdrom1` | the CD drives (`/media/cdrom` is the first one) |
   | `/tmp` | files in memory, gone at the next boot (up to 4 MiB) |
   | `/dev` | devices: `null`, `zero`, `random`, `tty` |
-  | `/proc` | system facts as text, made when read: `uptime`, `version`, `meminfo`, `cpuinfo`, `mounts`, `<pid>/status` |
+  | `/proc` | system facts as text, made when read: `uptime`, `version`, `meminfo`, `cpuinfo`, `mounts`, `stat`, `<pid>/status`, `<pid>/stat` |
 - VGA text console and a linear framebuffer console with a bitmap font; it understands the
   ANSI escape sequences that move the cursor, clear the screen and set colours (16 colours,
   bold, inverse; 256-colour and RGB requests get the nearest of the 16), and shows a UTF-8
@@ -57,7 +57,8 @@
   current folder (`cd`, `pwd`, shown in the prompt), wildcards (`fs delete *.txt`) and programs
   started by their name alone, looked up in a search path (`path`), with arguments (`fib 20`);
   environment variables (`set`, `$NAME`) that programs get as their environment, quotes,
-  redirection and pipes (`>`, `>>`, `<`, `|`), and scripts (text files of commands, with
+  redirection and pipes (`>`, `>>`, `<`, `|`), programs in the background (`&`, `top`, `kill`),
+  and scripts (text files of commands, with
   `$1`...), with `/etc/profile` run at start-up like AUTOEXEC.BAT
 - User programs in Rust (with or without the standard library), C, C++, WebAssembly (WASI),
   C# (.NET 8 on WebAssembly) and JavaScript (QuickJS); a text editor, kibi, and a C compiler,
@@ -91,7 +92,7 @@ kernel/
     runtime_testing/  in-kernel test suites
 userland/             the programs that belong to VenusOS
   runtimes/           `wasm` (WebAssembly, and C# through it) and `js` (JavaScript)
-  utilities/          `cat`, `grep`, `head`, `more`, `sort`, `wc` and the editor `kibi`
+  utilities/          `cat`, `grep`, `head`, `more`, `sort`, `top`, `wc` and the editor `kibi`
   libc/               `posix_spawn` for C programs, also the ones compiled on VenusOS with `tcc`
 examples/             small programs, a folder (with its own README) for each way of building them:
                       c/, cpp/, csharp/, rust/, rust-no-std/ (on VenusOS's own system calls) and

@@ -44,6 +44,9 @@ fn spawn_task(
         is_user_mode,
         fs_base: 0,
         fpu: crate::arch::x86_64::fpu::initial(),
+        cpu_cycles: 0,
+        run_start: 0,
+        halted: false,
     };
     unsafe {
         TASKS[slot] = Some(task);

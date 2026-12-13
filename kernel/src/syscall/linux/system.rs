@@ -164,12 +164,18 @@ pub fn sigaltstack(old_stack: u64) -> SysResult<i64> {
     Ok(0)
 }
 
-/// `kill`, `tkill` and `tgkill`: send a signal. A program can only signal itself, and a signal
-/// ends it, as most signals do by default on Linux: the exit code is 128 + the signal number
-/// (`abort()` sends SIGABRT, 6, so 134). Signal 0 only asks whether the process exists.
+/// `kill`, `tkill` and `tgkill`: send a signal. It always ends the program it is sent to, as
+/// most signals do by default on Linux: the exit code is 128 + the signal number (`abort()`
+/// sends SIGABRT, 6, so 134). Signal 0 only asks whether the process exists.
 pub fn kill(target: u64, signal: u64) -> SysResult<i64> {
     let me = process::get_current_pid().unwrap_or(0) as u64;
-    if target != me && target != 0 {
+    let other = target != me && target != 0;
+    if other
+        && u16::try_from(target)
+            .ok()
+            .and_then(process::details)
+            .is_none()
+    {
         return Err(ESRCH);
     }
     if signal == 0 {
@@ -177,6 +183,10 @@ pub fn kill(target: u64, signal: u64) -> SysResult<i64> {
     }
     if signal >= 64 {
         return Err(EINVAL);
+    }
+    if other {
+        process::request_kill(target as u16, 128 + signal as i32);
+        return Ok(0);
     }
     trace_info!("[LINUX] signal {} to itself: ending the program", signal);
     process::process_exit(128 + signal as i32)

@@ -99,6 +99,33 @@ impl CommandHandler for PathCommand {
     }
 }
 
+/// `kill <pid>`: end a program, such as one started with `&`.
+pub struct KillCommand;
+
+impl CommandHandler for KillCommand {
+    fn name(&self) -> &'static str {
+        "kill"
+    }
+
+    fn description(&self) -> &'static str {
+        "End a running program: kill <pid...> (top shows the ids)"
+    }
+
+    fn execute(&self, args: &[&str], console: &ConsoleClient) -> CommandResult {
+        if args.is_empty() {
+            console.write_line("Usage: kill <pid...>");
+        }
+        for arg in args {
+            // 143: 128 + SIGTERM, what a program ended by `kill` gives on Linux.
+            let found = arg.parse().is_ok_and(|pid| process::request_kill(pid, 143));
+            if !found {
+                console.write_line(&format!("kill: {}: no such program", arg));
+            }
+        }
+        Ok(())
+    }
+}
+
 /// Shortcut for `app run welcome`.
 pub struct WelcomeAppCommand;
 

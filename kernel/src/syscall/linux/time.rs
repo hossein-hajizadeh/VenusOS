@@ -12,7 +12,7 @@ use core::time::Duration;
 
 use crate::{
     drivers::{rtc, timer},
-    scheduler,
+    process, scheduler,
 };
 
 use super::{user, user::SysResult, EINVAL};
@@ -68,19 +68,32 @@ pub fn time(at: u64) -> SysResult<i64> {
 }
 
 /// `times(buffer)`: the clock ticks (100 a second) since boot, which programs subtract to time
-/// something. VenusOS does not count the CPU time of each process, so the `struct tms` it fills
-/// is all 0.
+/// something. The first field of `struct tms` is the CPU time of the process, the time in the
+/// kernel included; the time of its children is not counted.
 pub fn times(buffer: u64) -> SysResult<i64> {
     if buffer != 0 {
-        user::bytes_mut(buffer, 32)?.fill(0);
+        let out = user::bytes_mut(buffer, 32)?;
+        out.fill(0);
+        out[..8].copy_from_slice(&cpu_ticks().to_le_bytes());
     }
     Ok((timer::monotonic_time().as_millis() / 10) as i64)
 }
 
-/// `getrusage(who, usage)`: the resources a process used. Not counted (see `times`): all 0,
-/// which programs read as "too little to measure".
-pub fn getrusage(usage: u64) -> SysResult<i64> {
+/// The CPU time of the current process.
+fn cpu_ticks() -> u64 {
+    process::get_current_pid()
+        .and_then(scheduler::usage)
+        .map_or(0, |(ticks, _)| ticks)
+}
+
+/// `getrusage(who, usage)`: the CPU time the process used. Everything else is 0, which
+/// programs read as "too little to measure", and so is the time of its children (`who` -1).
+pub fn getrusage(who: u64, usage: u64) -> SysResult<i64> {
     user::bytes_mut(usage, 144)?.fill(0);
+    if who as i32 == 0 {
+        let time = Duration::from_millis(cpu_ticks() * timer::TICK_MS as u64);
+        write_pair(usage, time, 1000)?;
+    }
     Ok(0)
 }
 

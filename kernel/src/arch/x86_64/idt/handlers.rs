@@ -67,8 +67,12 @@ pub extern "x86-interrupt" fn df(stack: InterruptStackFrame, _code: u64) -> ! {
 }
 
 /// APIC timer interrupt handler
-pub extern "x86-interrupt" fn apic_timer(_stack: InterruptStackFrame) {
+pub extern "x86-interrupt" fn apic_timer(stack: InterruptStackFrame) {
     timer::handle_interrupt();
+    // Only when it stopped a program's own code: the kernel may hold a lock.
+    if stack.code_segment & 3 == 3 {
+        crate::process::end_if_killed();
+    }
 }
 
 /// Keyboard interrupt handler

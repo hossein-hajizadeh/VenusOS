@@ -39,7 +39,7 @@ CPP_APP_ELFS = $(patsubst %,$(BUILD_DIR)/examples/cpp/%,$(CPP_APPS))
 # The programs that belong to VenusOS (a folder each in userland/runtimes and
 # userland/utilities): Rust with the standard library, built for Linux with musl like the C
 # programs (static and position-independent), and put on the apps CD.
-RUST_APPS    = wasm kibi js grep wc sort head more
+RUST_APPS    = wasm kibi js grep wc sort head more top
 RUST_APPS_DIR = userland/target/x86_64-unknown-linux-musl/release
 # Rust examples built the same way (examples/rust/src/bin/<name>.rs).
 RUST_EXAMPLES = rs_hello
