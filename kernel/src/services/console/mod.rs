@@ -27,6 +27,11 @@ pub fn disable_framebuffer() {
     state::disable_framebuffer();
 }
 
+/// Leave the screen to a program that draws on it, or take it back and show the text again.
+pub fn set_graphics(on: bool) {
+    console::set_graphics(on);
+}
+
 /// The text size of the screen: (columns, rows).
 pub fn size() -> (usize, usize) {
     console::size()

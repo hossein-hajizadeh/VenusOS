@@ -12,6 +12,7 @@
 //! - `ready.rs`: waiting until fds can be read or written (poll, select)
 //! - `terminal.rs`: the keyboard and the screen, canonical and raw mode (termios)
 //! - `memory.rs`: memory for malloc (brk, mmap, munmap) and page protection (mprotect)
+//! - `screen.rs`: drawing on the screen (`/dev/fb0`)
 //! - `spawn.rs`: starting another program and waiting for it
 //! - `time.rs`: the clocks and sleeping
 //! - `system.rs`: the system's name, random bytes, limits, thread locks (futex) and signals
@@ -20,6 +21,7 @@
 mod files;
 mod memory;
 mod ready;
+mod screen;
 mod spawn;
 mod system;
 mod terminal;
@@ -153,6 +155,7 @@ const ECHILD: i64 = 10;
 const EAGAIN: i64 = 11;
 const ENOMEM: i64 = 12;
 const EFAULT: i64 = 14;
+const EBUSY: i64 = 16;
 const EEXIST: i64 = 17;
 const EXDEV: i64 = 18;
 const ENODEV: i64 = 19;
@@ -174,7 +177,7 @@ const READ_MAX: u64 = 1 << 20;
 
 /// Run Linux system call `number` with `args` (rdi, rsi, rdx, r10, r8, r9).
 pub fn handle(number: u64, args: &[u64; 6]) -> i64 {
-    let [a0, a1, a2, a3, a4, _] = *args;
+    let [a0, a1, a2, a3, a4, a5] = *args;
     // The numbers are listed by subject, not by number.
     let result = match number {
         SYS_READ => read(a0, a1, a2),
@@ -218,7 +221,7 @@ pub fn handle(number: u64, args: &[u64; 6]) -> i64 {
         SYS_FCHDIR => files::fchdir(a0),
         SYS_GETCWD => files::getcwd(a0, a1),
         SYS_BRK => memory::brk(a0),
-        SYS_MMAP => memory::mmap(a1, a2, a3),
+        SYS_MMAP => memory::mmap(a1, a2, a3, a4, a5),
         SYS_MUNMAP => memory::munmap(a0, a1),
         SYS_MPROTECT => memory::mprotect(a0, a1, a2),
         // Moving a block is not supported; malloc then copies it, as it must anyway when
@@ -300,8 +303,10 @@ pub fn init() {
     process::on_exit(release_process);
 }
 
-/// Forget the terminal settings and the memory of a process that ended.
+/// Forget the terminal settings and the memory of a process that ended, and bring the text
+/// back if it was drawing.
 fn release_process(pid: u16) {
+    screen::release_process(pid);
     terminal::release_process(pid);
     memory::release_process(pid);
 }
@@ -401,10 +406,10 @@ fn fsync(fd: u64) -> SysResult<i64> {
     Ok(0)
 }
 
-/// `ioctl(fd, request, arg)`: only for the terminal (see `terminal.rs`); a file is not one.
+/// `ioctl(fd, request, arg)`: for the terminal (see `terminal.rs`) and the screen (`screen.rs`).
 fn ioctl(fd: u64, request: u64, arg: u64) -> SysResult<i64> {
     if !files::is_terminal(fd)? {
-        return Err(ENOTTY);
+        return screen::ioctl(fd, request, arg);
     }
     terminal::ioctl(request, arg)
 }

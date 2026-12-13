@@ -17,6 +17,8 @@ const ESC_BUF_LEN: usize = 16;
 
 static mut FRAMEBUFFER: Option<framebuffer::Framebuffer> = None;
 static FB_ACTIVE: AtomicBool = AtomicBool::new(false);
+/// A program draws on the screen: the console keeps its text up to date but does not show it.
+static GRAPHICS: AtomicBool = AtomicBool::new(false);
 static CONSOLE_WIDTH: AtomicUsize = AtomicUsize::new(DEFAULT_WIDTH);
 static CONSOLE_HEIGHT: AtomicUsize = AtomicUsize::new(DEFAULT_HEIGHT);
 
@@ -64,6 +66,16 @@ fn set_console_geometry(cols: usize, rows: usize) {
     let rows = rows.clamp(1, MAX_HEIGHT);
     CONSOLE_WIDTH.store(cols, Ordering::Relaxed);
     CONSOLE_HEIGHT.store(rows, Ordering::Relaxed);
+}
+
+/// Leave the screen to a program, or take it back and show the text again.
+pub(super) fn set_graphics(on: bool) {
+    with_console(|c| {
+        GRAPHICS.store(on, Ordering::Release);
+        if !on {
+            c.repaint();
+        }
+    });
 }
 
 /// The text size of the screen: (columns, rows).
@@ -337,7 +349,7 @@ impl Console {
         let height = console_height();
         if self.row >= height {
             if fb_active {
-                if let Some(fb) = framebuffer() {
+                if let Some(fb) = framebuffer().filter(|_| !GRAPHICS.load(Ordering::Acquire)) {
                     framebuffer::scroll_up(fb, console_height());
                 }
                 self.screen.copy_within(1..height, 0);
@@ -486,6 +498,22 @@ impl Console {
             self.redraw_live();
         } else {
             self.redraw_from_scrollback();
+        }
+    }
+
+    /// Draw every cell again, after something else was on the screen.
+    fn repaint(&mut self) {
+        if let Some(fb) = framebuffer() {
+            framebuffer::clear(fb);
+        }
+        for row in 0..console_height() {
+            for col in 0..console_width() {
+                draw(row, col, self.screen[row][col]);
+            }
+        }
+        if self.cursor_visible {
+            self.cursor_visible = false;
+            self.show_cursor();
         }
     }
 
@@ -672,6 +700,9 @@ fn ascii_stand_in(code: u32) -> u8 {
 
 /// Show a cell on the screen, in the framebuffer or in VGA text mode.
 fn draw(row: usize, col: usize, cell: Cell) {
+    if GRAPHICS.load(Ordering::Acquire) {
+        return;
+    }
     if let Some(fb) = framebuffer() {
         framebuffer::draw_cell(fb, row, col, cell.byte, cell.color);
     } else {

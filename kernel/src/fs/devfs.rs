@@ -7,14 +7,17 @@
 //! | `/dev/zero`   | as many zero bytes as asked   | throws the data away           |
 //! | `/dev/random` | random bytes                  | throws the data away           |
 //! | `/dev/tty`    | a line from the keyboard      | shows it on the screen         |
+//! | `/dev/fb0`    | the pixels of the screen      | changes them                   |
 //!
 //! `/dev/null` is the usual place to send output nobody wants (`program > /dev/null`).
 //! The C programs reach `/dev/tty` through their terminal (`syscall::linux`), so
-//! the terminal settings apply; reading it here is the plain line reader.
+//! the terminal settings apply; reading it here is the plain line reader. They also map
+//! `/dev/fb0` into their memory (`syscall::linux::screen`). It is missing in VGA text mode.
 
 use alloc::{string::String, vec::Vec};
 
 use crate::{
+    drivers::display::framebuffer,
     fs::{vfs::FileSystem, Entry, Error, Kind, Stat},
     services::console,
 };
@@ -27,19 +30,37 @@ enum Device {
     Zero,
     Random,
     Tty,
+    Screen,
 }
 
-const DEVICES: [(&str, Device); 4] = [
+const DEVICES: [(&str, Device); 5] = [
     ("null", Device::Null),
     ("zero", Device::Zero),
     ("random", Device::Random),
     ("tty", Device::Tty),
+    ("fb0", Device::Screen),
 ];
+
+/// The devices this machine has.
+fn devices() -> impl Iterator<Item = &'static (&'static str, Device)> {
+    DEVICES
+        .iter()
+        .filter(|(_, device)| *device != Device::Screen || framebuffer::screen().is_some())
+}
+
+/// The part of the screen's memory from `offset` on, at most `length` bytes.
+fn screen_bytes(offset: u64, length: usize) -> (*mut u8, usize) {
+    let Some(screen) = framebuffer::screen() else {
+        return (core::ptr::null_mut(), 0);
+    };
+    let start = offset.min(screen.size());
+    let length = (length as u64).min(screen.size() - start);
+    ((screen.addr + start) as *mut u8, length as usize)
+}
 
 fn device(path: &str) -> Result<Device, Error> {
     let name = path.trim_start_matches('/');
-    DEVICES
-        .iter()
+    devices()
         .find(|(n, _)| *n == name)
         .map(|(_, device)| *device)
         .ok_or(Error::NotFound)
@@ -78,8 +99,7 @@ impl FileSystem for DevFs {
         if path != "/" {
             return Err(Error::NotADirectory);
         }
-        Ok(DEVICES
-            .iter()
+        Ok(devices()
             .map(|(name, _)| Entry {
                 name: String::from(*name),
                 is_dir: false,
@@ -88,7 +108,7 @@ impl FileSystem for DevFs {
             .collect())
     }
 
-    fn read_at(&self, path: &str, _offset: u64, out: &mut [u8]) -> Result<usize, Error> {
+    fn read_at(&self, path: &str, offset: u64, out: &mut [u8]) -> Result<usize, Error> {
         match device(path)? {
             Device::Null => Ok(0),
             Device::Zero => {
@@ -98,6 +118,11 @@ impl FileSystem for DevFs {
             Device::Random => {
                 random_bytes(out);
                 Ok(out.len())
+            }
+            Device::Screen => {
+                let (pixels, n) = screen_bytes(offset, out.len());
+                unsafe { core::ptr::copy_nonoverlapping(pixels, out.as_mut_ptr(), n) };
+                Ok(n)
             }
             Device::Tty => {
                 let mut line = [0u8; 256];
@@ -114,11 +139,21 @@ impl FileSystem for DevFs {
         }
     }
 
-    fn write_at(&self, path: &str, _offset: u64, data: &[u8]) -> Result<(), Error> {
-        if device(path)? == Device::Tty {
-            for chunk in data.utf8_chunks() {
-                console::write(chunk.valid());
+    fn write_at(&self, path: &str, offset: u64, data: &[u8]) -> Result<(), Error> {
+        match device(path)? {
+            Device::Tty => {
+                for chunk in data.utf8_chunks() {
+                    console::write(chunk.valid());
+                }
             }
+            Device::Screen => {
+                let (pixels, n) = screen_bytes(offset, data.len());
+                if n < data.len() {
+                    return Err(Error::NoSpace);
+                }
+                unsafe { core::ptr::copy_nonoverlapping(data.as_ptr(), pixels, n) };
+            }
+            _ => {}
         }
         Ok(())
     }

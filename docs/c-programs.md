@@ -36,6 +36,12 @@ What a C program gets:
   `D`, and `VMIN`/`VTIME` say whether `read` waits: enough for a game or an editor. The screen
   understands the escape sequences that move the cursor and clear (`ESC[row;colH`, `ESC[2J`,
   `ESC[K`, ...); `ioctl` gives the window size.
+- **Graphics**: `/dev/fb0` is the screen, as on Linux without a window system. `ioctl` gives its
+  size and the form of a pixel (`FBIOGET_VSCREENINFO`, `FBIOGET_FSCREENINFO`), `mmap` puts its
+  pixels into the program's memory, and `KDSETMODE` on the terminal keeps the text away until
+  the program gives the screen back or ends, even by a crash. `examples/c/c_mandelbrot.c` shows
+  it all. It is a file too: `cat /dev/fb0 > /tmp/shot` saves the screen and
+  `cat /tmp/shot > /dev/fb0` shows it again. There is no `/dev/fb0` in VGA text mode.
 - **Files**: `open`, `openat`, `read`, `write`, `lseek`, `close`, `fstat`, `stat`, `statx`,
   `fcntl`, `access`, `unlink`, `rename`, `truncate`/`ftruncate`, `pread`/`pwrite` and
   `preadv`/`pwritev` (at an offset, leaving the position), with the same paths as the shell. `read`
@@ -65,7 +71,8 @@ What a C program gets:
   process that started this one, and `sched_getaffinity` one CPU (runtimes size their thread
   pools by it). `times` counts clock ticks since boot; it and `getrusage` give the CPU
   time of the process, but not that of its children.
-- **Memory**: `brk` for the heap and anonymous `mmap`/`munmap`, which is what `malloc` uses.
+- **Memory**: `brk` for the heap and anonymous `mmap`/`munmap`, which is what `malloc` uses. Files
+  cannot be mapped, only the screen.
   The stack grows as it is used, up to 8 MiB as on Linux.
 - **Memory protection**: `mprotect` (glibc makes part of its data read-only after start-up).
 - **Start and end**: the Linux start-up stack (`argc`, `argv`, the environment, the auxiliary vector), every

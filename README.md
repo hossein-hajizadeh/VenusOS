@@ -32,6 +32,7 @@ programs, and compiles C on itself.**
 - 💾 **Its own file system**, VenusFS, next to CDs, files in memory, `/dev` and `/proc` in one tree.
 - 💻 **A real shell**: pipes, redirection, history, tab completion, variables and
   scripts, programs in the background, and `top` to watch them.
+- 🎨 **Graphics**: a program can draw on the whole screen, pixel by pixel, through `/dev/fb0`.
 
 For everyday use there are QEMU and VMware, as in the demo above.
 

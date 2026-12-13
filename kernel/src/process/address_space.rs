@@ -4,6 +4,7 @@ use x86_64::{
     structures::paging::{PageSize, PageTable, PageTableFlags, PhysFrame, Size4KiB},
 };
 
+use crate::drivers::display::framebuffer;
 use crate::memory::mem::{self, VmError};
 
 /// 1 MiB, mapped when the program starts: C and C++ programs keep arrays on the stack, and the
@@ -90,7 +91,9 @@ impl AddressSpace {
             let table = unsafe { &*pml4_ptr(frame) };
             let entries = table.iter().filter(|e| !e.is_unused());
             if level == 1 {
-                return entries.count();
+                return entries
+                    .filter(|e| !framebuffer::contains(e.addr().as_u64()))
+                    .count();
             }
             entries
                 .map(|e| count(PhysFrame::containing_address(e.addr()), level - 1))
@@ -141,6 +144,18 @@ impl AddressSpace {
         combined |= PageTableFlags::PRESENT;
         mem::map_frame_in_space(self.root, virt_addr, frame, combined)
             .map_err(AddressSpaceError::from)
+    }
+
+    /// Map the page of device memory at physical address `phys`.
+    pub fn map_device_user(
+        &self,
+        virt_addr: u64,
+        phys: u64,
+        flags: PageTableFlags,
+    ) -> Result<(), AddressSpaceError> {
+        let frame = PhysFrame::containing_address(x86_64::PhysAddr::new(phys));
+        let flags = flags | PageTableFlags::USER_ACCESSIBLE | PageTableFlags::PRESENT;
+        mem::map_frame_in_space(self.root, virt_addr, frame, flags).map_err(AddressSpaceError::from)
     }
 
     /// Grow the running program's stack down to `addr`, if `addr` is in the part of the stack
@@ -228,7 +243,7 @@ unsafe fn free_table(frame: PhysFrame, level: u8) -> usize {
         let child = PhysFrame::containing_address(entry.addr());
         if level > 1 {
             freed += free_table(child, level - 1);
-        } else {
+        } else if !framebuffer::contains(entry.addr().as_u64()) {
             mem::free_frame(child);
             freed += 1;
         }

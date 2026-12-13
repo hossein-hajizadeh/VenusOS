@@ -16,6 +16,7 @@ the apps CD, and they run by their name.
 | `c_clock` | the date, and sleeping |
 | `c_keys` | what each key sends in raw mode |
 | `c_menu` | a menu that starts other programs with `posix_spawnp` |
+| `c_mandelbrot` | drawing pixels on the whole screen: `/dev/fb0` and `mmap` |
 | `c_snake` | the game Snake: raw mode and escape sequences |
 
 ## Build

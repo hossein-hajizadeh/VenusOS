@@ -37,7 +37,7 @@
   | `/` | VenusFS on the disk |
   | `/media/cdrom0`, `/media/cdrom1` | the CD drives (`/media/cdrom` is the first one) |
   | `/tmp` | files in memory, gone at the next boot (up to 4 MiB) |
-  | `/dev` | devices: `null`, `zero`, `random`, `tty` |
+  | `/dev` | devices: `null`, `zero`, `random`, `tty`, and `fb0`, the pixels of the screen |
   | `/proc` | system facts as text, made when read: `uptime`, `version`, `meminfo`, `cpuinfo`, `mounts`, `stat`, `<pid>/status`, `<pid>/stat` |
 - VGA text console and a linear framebuffer console with a bitmap font; it understands the
   ANSI escape sequences that move the cursor, clear the screen and set colours (16 colours,

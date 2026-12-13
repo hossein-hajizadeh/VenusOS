@@ -25,7 +25,7 @@ APPS_CD_APPS = primes calc
 # startup code fixes up its own pointers. They talk to the kernel through Linux system calls.
 # Each is linked with posix_spawn for VenusOS.
 POSIX_SPAWN  = userland/libc/posix_spawn.c
-C_APPS       = c_hello c_files c_memory c_float c_names c_dirs c_clock c_snake c_bigfile c_keys c_menu
+C_APPS       = c_hello c_files c_memory c_float c_names c_dirs c_clock c_snake c_bigfile c_keys c_menu c_mandelbrot
 MUSL_CC     ?= musl-gcc
 C_APP_FLAGS  = -static-pie -O2 -Wall -s
 C_APP_ELFS   = $(patsubst %,$(BUILD_DIR)/examples/c/%,$(C_APPS))

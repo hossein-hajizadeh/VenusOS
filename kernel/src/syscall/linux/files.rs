@@ -66,6 +66,11 @@ pub fn is_terminal(fd: u64) -> SysResult<bool> {
     Ok(matches!(target(fd)?, Target::Terminal))
 }
 
+/// The path `fd` was opened with; None for the terminal or a pipe.
+pub(super) fn path_of(fd: u64) -> SysResult<Option<String>> {
+    with_file(fd, Ok(None), |file| Ok(Some(file.path.clone())))
+}
+
 /// `dup(fd)` and `fcntl(fd, F_DUPFD, lowest)`: a second descriptor for the same open file, the
 /// lowest free one from `lowest` up. Both share the position in the file.
 pub fn dup(fd: u64, lowest: u64) -> SysResult<i64> {
@@ -207,7 +212,8 @@ pub fn write(fd: u64, data: &[u8]) -> SysResult<usize> {
             return Err(EBADF);
         }
         let contents = file.file.as_ref().ok_or(EISDIR)?;
-        if file.flags & O_APPEND != 0 {
+        // A device has no end to go to; the shell opens every `>` for appending.
+        if file.flags & O_APPEND != 0 && file.kind != fs::Kind::Device {
             file.pos = contents.size().map_err(errno)? as usize;
         }
         // A gap after an lseek past the end reads as zeros.

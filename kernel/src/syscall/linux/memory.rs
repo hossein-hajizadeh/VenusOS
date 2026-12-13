@@ -11,7 +11,8 @@
 //! 0xFF_FFFF_F000   top of the stack, which grows down
 //! ```
 //!
-//! Only anonymous memory (zero-filled, not backed by a file) can be mapped. Addresses given
+//! Only anonymous memory (zero-filled, not backed by a file) and the screen (`screen.rs`) can
+//! be mapped. Addresses given
 //! back with `munmap` are not used again; there is plenty of address space. All the memory
 //! goes back to the system when the program ends, with the rest of its address space.
 
@@ -20,13 +21,14 @@ use alloc::vec::Vec;
 use x86_64::structures::paging::PageTableFlags;
 
 use crate::{
+    drivers::display::framebuffer,
     memory::mem,
     process::{self, AddressSpace, USER_VIRT_BASE, USER_VIRT_END},
     scheduler,
     sync::IrqMutex,
 };
 
-use super::{user::SysResult, EINVAL, ENODEV, ENOMEM};
+use super::{screen, user::SysResult, EINVAL, ENODEV, ENOMEM};
 
 const PAGE: u64 = 4096;
 /// How far the heap may grow.
@@ -103,30 +105,54 @@ pub fn brk(addr: u64) -> SysResult<i64> {
     Ok(addr as i64)
 }
 
-/// `mmap(addr, length, prot, flags, fd, offset)`: anonymous memory only. The address hint is
-/// ignored, as Linux may do.
-pub fn mmap(length: u64, prot: u64, flags: u64) -> SysResult<i64> {
-    if flags & MAP_ANONYMOUS == 0 {
-        return Err(ENODEV); // files cannot be mapped
-    }
+/// `mmap(addr, length, prot, flags, fd, offset)`: anonymous memory, or the screen. The address
+/// hint is ignored, as Linux may do.
+pub fn mmap(length: u64, prot: u64, flags: u64, fd: u64, offset: u64) -> SysResult<i64> {
     if flags & MAP_FIXED != 0 || length == 0 {
         return Err(EINVAL);
     }
+    if flags & MAP_ANONYMOUS == 0 {
+        return screen::mmap(fd, offset, length, page_flags(prot));
+    }
     let size = align_up(length);
+    let start = reserve(size)?;
+    map_range(start, start + size, page_flags(prot))?;
+    Ok(start as i64)
+}
+
+/// Map `length` bytes of device memory from physical address `phys` on.
+pub(super) fn map_device(phys: u64, length: u64, flags: PageTableFlags) -> SysResult<i64> {
+    if phys % PAGE != 0 {
+        return Err(ENODEV);
+    }
+    let size = align_up(length);
+    let start = reserve(size)?;
+    let space = current_space()?;
+    for offset in (0..size).step_by(PAGE as usize) {
+        if space
+            .map_device_user(start + offset, phys + offset, flags)
+            .is_err()
+        {
+            unmap_range(start, start + offset);
+            return Err(ENOMEM);
+        }
+    }
+    Ok(start as i64)
+}
+
+/// Take the next `size` bytes of address space for `mmap`.
+fn reserve(size: u64) -> SysResult<u64> {
     // One unmapped page after each block, so running off its end faults.
-    let start = with_state(|state| {
+    with_state(|state| {
         let start = state.mmap_next;
-        let next = start.checked_add(size + PAGE)?;
+        let next = start.checked_add(size)?.checked_add(PAGE)?;
         if next > MMAP_END {
             return None;
         }
         state.mmap_next = next;
         Some(start)
     })
-    .ok_or(ENOMEM)?;
-
-    map_range(start, start + size, page_flags(prot))?;
-    Ok(start as i64)
+    .ok_or(ENOMEM)
 }
 
 /// `munmap(addr, length)`: give mmap'ed memory back.
@@ -208,12 +234,14 @@ fn unmap_range(start: u64, end: u64) {
     let mut page = start;
     while page < end {
         if let Some(frame) = mem::unmap_in_space(space.cr3_frame(), page) {
-            mem::free_frame(frame);
+            if !framebuffer::contains(frame.start_address().as_u64()) {
+                mem::free_frame(frame);
+            }
         }
         page += PAGE;
     }
 }
 
-fn align_up(value: u64) -> u64 {
+pub(super) fn align_up(value: u64) -> u64 {
     (value + PAGE - 1) & !(PAGE - 1)
 }

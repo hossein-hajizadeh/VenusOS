@@ -1,5 +1,7 @@
 use core::ptr;
 
+use spin::Once;
+
 use crate::bootinfo::FramebufferInfo;
 
 use super::font::{self, GLYPH_HEIGHT, GLYPH_WIDTH};
@@ -13,6 +15,46 @@ pub const PALETTE: [u32; 16] = [
     0x00_0000, 0x00_00AA, 0x00_AA00, 0x00_AAAA, 0xAA_0000, 0xAA_00AA, 0xAA_5500, 0xAA_AAAA,
     0x55_5555, 0x55_55FF, 0x55_FF55, 0x55_FFFF, 0xFF_5555, 0xFF_55FF, 0xFF_FF55, 0xFF_FFFF,
 ];
+
+/// Where the screen's memory is and how it is laid out, for programs that draw (`/dev/fb0`).
+/// A pixel is 0xRRGGBB, in 3 or 4 bytes.
+#[derive(Clone, Copy)]
+pub struct Screen {
+    pub addr: u64,
+    /// Bytes from one row to the next.
+    pub pitch: usize,
+    pub width: usize,
+    pub height: usize,
+    pub bytes_per_pixel: usize,
+}
+
+static SCREEN: Once<Screen> = Once::new();
+
+impl Screen {
+    pub fn size(&self) -> u64 {
+        (self.pitch * self.height) as u64
+    }
+}
+
+/// The screen, unless it is in VGA text mode.
+pub fn screen() -> Option<Screen> {
+    SCREEN.get().copied()
+}
+
+/// True if physical address `addr` is in the screen's memory. Such pages can be mapped into a
+/// program, but they are not RAM and must never go to the frame allocator.
+pub fn contains(addr: u64) -> bool {
+    const PAGE_MASK: u64 = 0xFFF;
+    screen().is_some_and(|screen| {
+        let end = (screen.addr + screen.size() + PAGE_MASK) & !PAGE_MASK;
+        (screen.addr & !PAGE_MASK..end).contains(&addr)
+    })
+}
+
+/// Make the whole screen black.
+pub fn clear(fb: &Framebuffer) {
+    unsafe { ptr::write_bytes(fb.addr, 0, fb.pitch * fb.height) };
+}
 
 pub struct Framebuffer {
     pub addr: *mut u8,
@@ -53,6 +95,13 @@ pub fn init(info: FramebufferInfo) -> Option<FramebufferInit> {
         cell_h: FB_CELL_H,
     };
 
+    SCREEN.call_once(|| Screen {
+        addr: info.addr,
+        pitch: fb.pitch,
+        width: fb.width,
+        height: fb.height,
+        bytes_per_pixel: fb.bpp / 8,
+    });
     Some(FramebufferInit { fb, cols, rows })
 }
 

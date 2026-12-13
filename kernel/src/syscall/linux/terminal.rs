@@ -36,7 +36,12 @@ use crate::{
     trace_info,
 };
 
-use super::{user, user::SysResult, ENOTTY};
+use super::{
+    screen::{self, KDGETMODE, KDSETMODE},
+    user,
+    user::SysResult,
+    ENOTTY,
+};
 
 // ioctl requests for the terminal (from the Linux <asm/ioctls.h>).
 const TCGETS: u64 = 0x5401;
@@ -325,9 +330,9 @@ pub fn write(bytes: &[u8]) {
 
 // SETTINGS
 
-/// `ioctl` on the terminal: read or change the settings (`tcgetattr`, `tcsetattr`), and the
-/// window size. A C library also asks for the settings to learn whether a file is a terminal
-/// (`isatty`); if so, it sends output line by line.
+/// `ioctl` on the terminal: read or change the settings (`tcgetattr`, `tcsetattr`), the
+/// window size, and text or graphics mode. A C library also asks for the settings to learn
+/// whether a file is a terminal (`isatty`); if so, it sends output line by line.
 pub fn ioctl(request: u64, arg: u64) -> SysResult<i64> {
     match request {
         TCGETS => {
@@ -355,6 +360,8 @@ pub fn ioctl(request: u64, arg: u64) -> SysResult<i64> {
             size[2..4].copy_from_slice(&(cols as u16).to_le_bytes());
             user::bytes_mut(arg, 8)?.copy_from_slice(&size);
         }
+        KDSETMODE => screen::set_mode(arg)?,
+        KDGETMODE => user::bytes_mut(arg, 4)?.copy_from_slice(&screen::mode().to_le_bytes()),
         // The screen has the size it has; accepted and ignored.
         TIOCSWINSZ => {}
         _ => return Err(ENOTTY),
