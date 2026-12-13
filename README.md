@@ -1,5 +1,7 @@
 # VenusOS
 
+[![build](https://github.com/hossein-hajizadeh/VenusOS/actions/workflows/build.yml/badge.svg)](https://github.com/hossein-hajizadeh/VenusOS/actions/workflows/build.yml)
+
 A small hobby operating system kernel for x86_64, written in Rust (`no_std`) with a bit of assembly.
 
 I wrote VenusOS out of curiosity, to learn how an operating system really works below the
@@ -8,6 +10,12 @@ interrupts reach a handler, how memory is mapped, and how a program ends up runn
 It is an educational project, not a production system.
 
 The name is a tribute to my wife, Venus.
+
+![The VenusOS shell: compiling a C program with TCC, pipes, JavaScript and WebAssembly](docs/shell.png)
+
+| The kibi text editor | Pipes and `posix_spawn` from a C program |
+|---|---|
+| ![kibi editing a JavaScript file](docs/editor.png) | ![Output of the pipes example](docs/pipes.png) |
 
 ## What it does
 
@@ -104,6 +112,8 @@ rust_apps/            Rust programs with the standard library (Linux/musl), on t
                       `grep`, `wc`, `sort`, `head`, `more` for pipes
 wasm_apps/            Rust programs built for WebAssembly (wasm32-wasip1), on the apps CD
 cs_apps/              C# programs, built with .NET 8 for WebAssembly, on the apps CD
+docs/                 the screenshots above
+tools/                scripts for `make release`
 cd_files/             files copied onto the CD as they are (/etc/profile, sample scripts,
                       kibi's syntax colours)
 ```
@@ -112,23 +122,36 @@ cd_files/             files copied onto the CD as they are (/etc/profile, sample
 
 The kernel was developed on Linux. You need:
 
-- Rust nightly with `rust-src` (the build uses `-Z build-std`)
+- Rust through [rustup](https://rustup.rs/); `rust-toolchain.toml` names the nightly, its
+  components (`rust-src`, because the build uses `-Z build-std`) and the targets
 - a C compiler for the assembly files (`cc`/`gcc` or `clang`), GNU `ld`, `llvm-objcopy`
-- `grub-mkrescue`, `grub-mkstandalone` and `xorriso` to create the ISO
+- `grub-mkrescue`, `grub-mkstandalone` (for BIOS and UEFI), `mtools` and `xorriso` to create the ISO
 - QEMU to run it
 - `musl-gcc` (Debian/Ubuntu: `musl-tools`) for the C programs on the apps CD and for TCC
 - `git`, to fetch TCC's source the first time
 - for the C# programs (optional): the .NET SDK with the `wasi-experimental-net8` workload
   (`dotnet workload install wasi-experimental-net8`); without it the apps CD has none
 
+On Debian or Ubuntu, all but Rust and .NET:
+
 ```sh
-rustup toolchain install nightly-2025-12-20 --component rust-src
+sudo apt install build-essential git llvm musl-tools grub-common grub2-common grub-pc-bin \
+    grub-efi-amd64-bin mtools xorriso qemu-system-x86 qemu-utils
+```
+
+```sh
+rustup toolchain install    # what rust-toolchain.toml asks for (rustup 1.28 or newer)
 make iso          # builds welcome_app, the kernel and VenusOS.iso
 make run          # boots it in QEMU with an IDE disk image
 ```
 
 The toolchain is pinned in `rust-toolchain.toml`, because newer nightlies no longer build the
 `x86_64` crate version used here.
+
+`make release` (on Ubuntu) collects the files of a release in `target/release-files`: both CDs,
+the licences of the third-party software on them (also on the CDs), and the source of GRUB (GPL)
+and TCC (LGPL) in the versions used, which has to be offered with them. Its apps CD leaves out
+`cpp_hello`, the only program with glibc (LGPL) inside.
 
 ### Adding a user program without rebuilding the kernel
 
@@ -389,7 +412,6 @@ for `x86_64-unknown-linux-musl`: static and position-independent like the C prog
 running on the same Linux system calls. `rs_hello` shows them.
 
 ```sh
-rustup target add x86_64-unknown-linux-musl
 make apps-iso
 ```
 
@@ -409,8 +431,7 @@ wasm /media/cdrom/apps/add.wat add 2 3          # a module in text form: call on
 wasm /media/cdrom/apps/add.wat factorial 20
 ```
 
-The programs in `wasm_apps/` are Rust built for `wasm32-wasip1`
-(`rustup target add wasm32-wasip1`); C built with wasi-sdk works the same way. Being an
+The programs in `wasm_apps/` are Rust built for `wasm32-wasip1`; C built with wasi-sdk works the same way. Being an
 interpreter, it is slower than a native program, and there are no threads or sockets.
 
 ## C#
@@ -491,4 +512,6 @@ Frederic Cambus (BSD 2-Clause); its license text is kept in
 
 The boot CD also carries TCC (LGPL 2.1, fetched and built from its own source) and musl's
 `libc.a` and headers (MIT). The apps CD carries .NET's runtime for WebAssembly and some of its
-libraries (MIT), copied from the .NET SDK.
+libraries (MIT), copied from the .NET SDK, and programs built on kibi (MIT or Apache 2.0), wasmi
+(MIT or Apache 2.0) and QuickJS through rquickjs (MIT), which cargo fetches. The syntax colours
+in `cd_files/share/kibi/syntax.d` were written for VenusOS.

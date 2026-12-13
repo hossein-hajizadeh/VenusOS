@@ -1,4 +1,5 @@
 [toolchain]
 channel = "nightly-2025-12-20"
 components = ["rust-src", "rustfmt"]
-targets = ["x86_64-unknown-none"]
+# the kernel and welcome_app; rust_apps; wasm_apps
+targets = ["x86_64-unknown-none", "x86_64-unknown-linux-musl", "wasm32-wasip1"]
