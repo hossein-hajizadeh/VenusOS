@@ -1,0 +1,11 @@
+[package]
+name = "wasm"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+# WASI (preview 1) for the interpreter.
+wasmi_wasi = "2.0.5"
+# A loop over the instructions, not a chain of tail calls: the compiler does not always turn
+# those into jumps, and then every instruction run takes stack until the program overflows it.
+wasmi = { version = "2.0.5", features = ["portable-dispatch"] }

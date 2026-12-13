@@ -1,0 +1,8 @@
+[package]
+name = "js"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+# QuickJS, the JavaScript engine (MIT).
+rquickjs = "0.15.0"

@@ -1,0 +1,12 @@
+[package]
+name = "rust_examples"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+
+[workspace]
+
+[profile.release]
+opt-level = "s"
+strip = true

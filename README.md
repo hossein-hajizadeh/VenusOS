@@ -104,18 +104,16 @@ kernel/
     fs/               the file tree (vfs.rs), VenusFS, ISO9660, /dev, /proc, /tmp
     services/         console service, shell and its commands, status bar
     runtime_testing/  in-kernel test suites
-welcome_app/          user-space programs: `welcome` (embedded in the kernel), `src/bin/hello.rs`
-                      (a GRUB module) and `src/bin/fib.rs` (a file in /apps on the CD)
-c_apps/               C programs (musl libc) and C++ programs (g++, glibc), on the apps CD
-rust_apps/            Rust programs with the standard library (Linux/musl), on the apps CD:
-                      `wasm` (WebAssembly), `js` (JavaScript), `kibi` (the editor) and
-                      `grep`, `wc`, `sort`, `head`, `more` for pipes
-wasm_apps/            Rust programs built for WebAssembly (wasm32-wasip1), on the apps CD
-cs_apps/              C# programs, built with .NET 8 for WebAssembly, on the apps CD
+userland/             the programs that belong to VenusOS
+  runtimes/           `wasm` (WebAssembly, and C# through it) and `js` (JavaScript)
+  utilities/          `cat`, `grep`, `head`, `more`, `sort`, `wc` and the editor `kibi`
+  libc/               `posix_spawn` for C programs, also the ones compiled on VenusOS with `tcc`
+examples/             small programs, a folder (with its own README) for each way of building them:
+                      c/, cpp/, csharp/, rust/, rust-no-std/ (on VenusOS's own system calls) and
+                      rust-wasm/; cd-files/ is copied onto the boot CD as it is: sample scripts and C
+                      files, and /etc/profile
 docs/                 the screenshots above
-tools/                scripts for `make release`
-cd_files/             files copied onto the CD as they are (/etc/profile, sample scripts,
-                      kibi's syntax colours)
+scripts/              scripts for `make release`
 ```
 
 ## Building
@@ -141,7 +139,7 @@ sudo apt install build-essential git llvm musl-tools grub-common grub2-common gr
 
 ```sh
 rustup toolchain install    # what rust-toolchain.toml asks for (rustup 1.28 or newer)
-make iso          # builds welcome_app, the kernel and VenusOS.iso
+make iso          # builds the programs, the kernel and VenusOS.iso
 make run          # boots it in QEMU with an IDE disk image
 ```
 
@@ -157,7 +155,7 @@ and TCC (LGPL) in the versions used, which has to be offered with them. Its apps
 
 The simplest way is to put it on the CD:
 
-1. Add `welcome_app/src/bin/<name>.rs` (copy `fib.rs`).
+1. Add `examples/rust-no-std/src/bin/<name>.rs` (copy `fib.rs`).
 2. Add the name to `CDROM_APPS` in the `Makefile`; it is copied to `/apps/<name>.elf` on the ISO,
    which the kernel sees as `/media/cdrom/apps/<name>.elf`.
 3. `make iso`, boot, then type `<name>`.
@@ -182,9 +180,9 @@ greet Venus                  # runs the script /media/cdrom/apps/greet.sh
 Every program gets the variables as its environment (`getenv("PATH")` in C). A file found by name
 that is not an ELF program is a script: one command per line, `#` for comments, `$1` to `$9` for
 its arguments, `$0` for its name and `$*` for all of them. When the shell starts it runs
-`/etc/profile` from the disk, or else the one on the CD (`cd_files/etc/profile`). There is no
-`if`, `goto` or loop; for anything more than a list of commands, write the script in JavaScript
-(see [JavaScript](#javascript)).
+`/etc/profile` from the disk, or else the one on the CD (`examples/cd-files/etc/profile`). There
+is no `if`, `goto` or loop; for anything more than a list of commands, write the script in
+JavaScript (see [JavaScript](#javascript)).
 
 ### Redirection and pipes
 
@@ -203,7 +201,7 @@ When `head` has its lines and ends, the program writing to it ends too, as with 
 The shell's own commands (`fs`, `echo`, ...) and scripts run inside the shell: their output is
 caught (`services/console/capture.rs`) and goes to the file or the next program, so they can
 come first in a line but not after a `|`. `cat`, `grep`, `wc`, `sort`, `head` and `more` are
-small Rust programs in `rust_apps/`.
+small Rust programs in `userland/utilities/`.
 
 A program can also be loaded by GRUB as a Multiboot2 module (`MODULE_APPS` in the `Makefile` and a
 `module2 /boot/apps/<name>.elf <name>` line in `boot/grub.cfg`). GRUB puts it in memory next to the
@@ -230,7 +228,7 @@ app remove primes
 The usual short names work too: `ls`, `cp`, `mv`, `rm`, `mkdir` and `rmdir` are `fs ls`,
 `fs copy`, `fs move`, `fs delete`, `fs mkdir` and `fs rmdir`, so
 `ls /media/cdrom1/apps | grep c_` works as on Unix. `cat` is a program on the boot CD
-(`rust_apps/src/bin/cat.rs`), because it also reads its input: `echo hi | cat`, or
+(`userland/utilities/cat`), because it also reads its input: `echo hi | cat`, or
 `cat > notes.txt` to type a file, ending with Ctrl+D.
 
 `history` lists the commands typed so far, numbered; `!n` runs number n again, `!!` the last
@@ -251,7 +249,7 @@ ports are supported. Drives are numbered in this order: IDE 1:0, IDE 1:1, IDE 0:
 
 A program calls the kernel with `int 0x80`: the number in `rax`, arguments in `rbx`, `rcx`, `rdx`,
 `rsi`. The result comes back in `rax`; a negative value is an error. The Rust wrappers are in
-`welcome_app/src/syscall/`, and `notes.rs` uses most of them.
+`examples/rust-no-std/src/syscall/`, and `notes.rs` uses most of them.
 
 | Nr | Call | Arguments | Returns |
 |----|------|-----------|---------|
@@ -279,8 +277,8 @@ default `PATH`; `launch.rs` starts three programs one after the other and waits 
 A C or C++ program is built on Linux and runs on VenusOS unchanged:
 
 ```sh
-musl-gcc -static-pie -O2 -o hello hello.c        # C with musl: what the Makefile does for c_apps/*.c
-g++ -static-pie -O2 -o hello hello.cpp           # C++ with the system's g++ and glibc (c_apps/*.cpp)
+musl-gcc -static-pie -O2 -o hello hello.c        # C with musl: as for examples/c
+g++ -static-pie -O2 -o hello hello.cpp           # C++ with the system's g++ and glibc (examples/cpp)
 ```
 
 It has to be static (VenusOS has no dynamic linker) and position-independent (`-static-pie`): the
@@ -294,7 +292,7 @@ needs. So VenusOS has two doors into the kernel, on purpose:
 
 | | `int 0x80` | `syscall` |
 |---|---|---|
-| used by | the Rust programs in `welcome_app` | C programs (musl) |
+| used by | the Rust programs in `examples/rust-no-std` | C programs (musl) |
 | call numbers | VenusOS's own (table above) | Linux's (`write` = 1, `open` = 2, ...) |
 | arguments | `rbx`, `rcx`, `rdx`, `rsi` | `rdi`, `rsi`, `rdx`, `r10`, `r8`, `r9` |
 | how the CPU enters | like an interrupt: kernel stack from the TSS, return frame pushed | jumps to the address in the LSTAR register; the entry stub switches stacks and builds the frame |
@@ -355,7 +353,7 @@ signals and no dynamic linking: the program has to be static.
 
 **Starting other programs.** Instead of `fork` and `execve`, VenusOS has one call that starts a
 program (`syscall(1000, path, argv, envp, fds)`, `syscall/linux/spawn.rs`), and
-`c_apps/venus/spawn.c` builds the standard `posix_spawn` and `posix_spawnp` (which searches
+`userland/libc/posix_spawn.c` builds the standard `posix_spawn` and `posix_spawnp` (which searches
 `PATH`) on it. It is linked into every C program, and is in tcc's `libc.a` in place of musl's.
 `waitpid`/`wait` are the Linux `wait4` and work as usual (`WIFEXITED`, `WEXITSTATUS`). The
 child starts in the caller's current folder with the caller's fd 0, 1 and 2, or with what the
@@ -405,11 +403,11 @@ own C library instead.
 
 ## Rust programs with the standard library
 
-The Rust programs in `welcome_app/` are `no_std`: they talk to the kernel through its own
-`int 0x80` calls and have no heap. The ones in `rust_apps/` are ordinary Rust programs with the
-whole standard library (`Vec`, `HashMap`, `String`, `println!`, `std::fs`, `std::env`), built
-for `x86_64-unknown-linux-musl`: static and position-independent like the C programs, and
-running on the same Linux system calls. `rs_hello` shows them.
+The Rust programs in `examples/rust-no-std/` are `no_std`: they talk to the kernel through its own
+`int 0x80` calls and have no heap. The ones in `userland/` and `examples/rust/` are ordinary Rust
+programs with the whole standard library (`Vec`, `HashMap`, `String`, `println!`, `std::fs`,
+`std::env`), built for `x86_64-unknown-linux-musl`: static and position-independent like the C
+programs, and running on the same Linux system calls. `rs_hello` shows them.
 
 ```sh
 make apps-iso
@@ -417,7 +415,7 @@ make apps-iso
 
 ## WebAssembly
 
-`wasm` (`rust_apps/src/bin/wasm.rs`) runs WebAssembly programs with
+`wasm` (`userland/runtimes/wasm`) runs WebAssembly programs with
 [wasmi](https://github.com/wasmi-labs/wasmi), an interpreter written in Rust, and
 [WASI](https://wasi.dev/) preview 1 from `wasmi_wasi`. The interpreter is an ordinary user
 program, so the kernel only had to answer the Linux calls it makes. A WASI program gets its
@@ -431,14 +429,14 @@ wasm /media/cdrom/apps/add.wat add 2 3          # a module in text form: call on
 wasm /media/cdrom/apps/add.wat factorial 20
 ```
 
-The programs in `wasm_apps/` are Rust built for `wasm32-wasip1`; C built with wasi-sdk works the same way. Being an
+The programs in `examples/rust-wasm/` are Rust built for `wasm32-wasip1`; C built with wasi-sdk works the same way. Being an
 interpreter, it is slower than a native program, and there are no threads or sockets.
 
 ## C#
 
 C# runs on VenusOS through WebAssembly: .NET 8 can build a program for WASI, and its runtime
 (Mono) is itself a WebAssembly file, `dotnet.wasm`, so the `wasm` program above runs it. The
-apps CD has `cscalc`, a calculator (`cs_apps/cscalc`); a `.dll` in the search path runs by its
+apps CD has `cscalc`, a calculator (`examples/csharp/cscalc`); a `.dll` in the search path runs by its
 name, like a `.wasm` file:
 
 ```
@@ -447,7 +445,7 @@ cscalc                       # one expression a line: 1/3, sqrt(2)^2, 2^3^2, ans
 echo 6*7 | cscalc            # it reads from a pipe too
 ```
 
-`make apps-iso` builds the programs in `cs_apps/` with `dotnet build` and puts each in `/apps`
+`make apps-iso` builds the programs in `examples/csharp/` with `dotnet build` and puts each in `/apps`
 as `<name>.dll`, and .NET's runtime in `/dotnet`: `dotnet.wasm`, and in `/dotnet/managed` the
 few libraries the programs use (about 15 MB in all) with a copy of each program, because the
 runtime loads programs only from there. Given a `.dll`, `wasm` finds that runtime folder, makes
@@ -463,7 +461,7 @@ stack with every instruction until it runs out.
 
 ## JavaScript
 
-`js` (`rust_apps/src/bin/js.rs`) runs JavaScript with [QuickJS](https://bellard.org/quickjs/),
+`js` (`userland/runtimes/js`) runs JavaScript with [QuickJS](https://bellard.org/quickjs/),
 through the [rquickjs](https://github.com/DelSkayn/rquickjs) crate. QuickJS is written in C;
 cargo builds it with musl-gcc into the same static program. A `.js` file in the search path
 runs by its name, like a `.wasm` file:
@@ -483,7 +481,7 @@ script has `console.log`, `console.error`, `print`, `readFile(path)`, `writeFile
 `kibi` is [kibi](https://github.com/ilai-deutel/kibi), a small editor in Rust in the style of
 nano, run unchanged: `kibi notes.txt`, then Ctrl+S saves, Ctrl+Q quits, Ctrl+F finds and Ctrl+G
 goes to a line. It colours Rust, C, JavaScript and shell scripts with the `.ini` files in
-`cd_files/share/kibi/syntax.d`. It needed what any full-screen terminal program needs: raw
+`userland/utilities/kibi/syntax.d`. It needed what any full-screen terminal program needs: raw
 keys, the escape sequences for the cursor and colours, the window size (`TIOCGWINSZ`), `poll`
 and `fsync`.
 
@@ -514,4 +512,4 @@ The boot CD also carries TCC (LGPL 2.1, fetched and built from its own source) a
 `libc.a` and headers (MIT). The apps CD carries .NET's runtime for WebAssembly and some of its
 libraries (MIT), copied from the .NET SDK, and programs built on kibi (MIT or Apache 2.0), wasmi
 (MIT or Apache 2.0) and QuickJS through rquickjs (MIT), which cargo fetches. The syntax colours
-in `cd_files/share/kibi/syntax.d` were written for VenusOS.
+in `userland/utilities/kibi/syntax.d` were written for VenusOS.

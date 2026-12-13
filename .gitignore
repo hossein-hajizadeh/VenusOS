@@ -1,7 +1,4 @@
-/target
-/welcome_app/target
-/rust_apps/target
-/wasm_apps/target
+target/
 /iso_root
 *.iso
 *.img
@@ -12,5 +9,5 @@ rustc-ice-*.txt
 .vs/
 .vscode/
 /apps_root
-/cs_apps/*/bin
-/cs_apps/*/obj
+/examples/csharp/*/bin
+/examples/csharp/*/obj

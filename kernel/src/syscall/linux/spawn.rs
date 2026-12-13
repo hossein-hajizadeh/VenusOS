@@ -13,7 +13,7 @@
 //! 0, 1 and 2, -1 for one that starts closed. With `fds` NULL it gets the caller's own fd 0, 1
 //! and 2 (the terminal, or the files and pipes the shell gave it). No other fd is passed on.
 //!
-//! `c_apps/venus/spawn.c` builds the standard `posix_spawn` and `posix_spawnp` on it, so
+//! `userland/libc/posix_spawn.c` builds the standard `posix_spawn` and `posix_spawnp` on it, so
 //! ordinary C code works unchanged. It works through the file actions (`dup2`, `close`, `open`)
 //! itself and passes the result here as `fds`: a program can start another with a pipe as its
 //! input or output.

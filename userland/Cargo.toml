@@ -1,0 +1,8 @@
+# The programs that belong to VenusOS; they use Rust's standard library.
+[workspace]
+members = ["runtimes/*", "utilities/*"]
+resolver = "2"
+
+[profile.release]
+opt-level = "s"
+strip = true

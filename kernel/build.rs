@@ -17,6 +17,6 @@ fn main() {
     }
 
     println!(
-        "cargo:rerun-if-changed=../welcome_app/target/x86_64-unknown-none/release/welcome_app"
+        "cargo:rerun-if-changed=../examples/rust-no-std/target/x86_64-unknown-none/release/welcome"
     );
 }

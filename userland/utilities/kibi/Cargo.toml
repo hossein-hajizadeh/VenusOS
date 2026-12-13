@@ -1,0 +1,8 @@
+[package]
+name = "kibi"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+# The editor itself (MIT or Apache-2.0); src/main.rs starts it.
+kibi = "0.3.3"

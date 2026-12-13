@@ -1,0 +1,8 @@
+[package]
+name = "more"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+# Terminal settings and size.
+libc = "0.2"

@@ -175,7 +175,7 @@ impl CommandHandler for PwdCommand {
 }
 
 /// The usual short names, as in Unix: `ls`, `cp`, `mv`, `rm`, `mkdir` and `rmdir` are `fs ls`,
-/// `fs copy` and so on. `cat` is a program (`rust_apps/src/bin/cat.rs`), because it also reads
+/// `fs copy` and so on. `cat` is a program (`userland/utilities/cat`), because it also reads
 /// stdin, which a built-in command cannot.
 pub struct FileShortcut {
     name: &'static str,

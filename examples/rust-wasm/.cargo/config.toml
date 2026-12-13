@@ -1,0 +1,4 @@
+# Programs built for WebAssembly with WASI (preview 1). VenusOS runs them with its `wasm`
+# program (userland/runtimes/wasm); the same files run in wasmtime or wasmer on Linux.
+[build]
+target = "wasm32-wasip1"

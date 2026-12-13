@@ -7,7 +7,7 @@ use x86_64::{
 use crate::memory::mem::{self, VmError};
 
 /// 1 MiB, mapped when the program starts: C and C++ programs keep arrays on the stack, and the
-/// WebAssembly interpreter with WASI (Rust, rust_apps/src/bin/wasm.rs) goes past 64 KiB.
+/// WebAssembly interpreter with WASI (Rust, userland/runtimes/wasm) goes past 64 KiB.
 pub const DEFAULT_USER_STACK_SIZE: u64 = 0x10_0000;
 /// How far the stack may grow, as on Linux: 8 MiB. Below the first `DEFAULT_USER_STACK_SIZE` a
 /// page is mapped the first time the program touches it ([`AddressSpace::grow_stack`]), so a

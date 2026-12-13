@@ -4,5 +4,5 @@
 /// so the shell can spawn it on demand.
 pub const WELCOME_APP_ELF: &[u8] = include_bytes!(concat!(
     env!("CARGO_MANIFEST_DIR"),
-    "/../welcome_app/target/x86_64-unknown-none/release/welcome_app"
+    "/../examples/rust-no-std/target/x86_64-unknown-none/release/welcome"
 ));

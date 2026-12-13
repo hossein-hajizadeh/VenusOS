@@ -286,12 +286,12 @@ fn start_with(
 const ELF_MAGIC: &[u8] = &[0x7F, b'E', b'L', b'F'];
 /// The first four bytes of every WebAssembly file.
 const WASM_MAGIC: &[u8] = &[0, b'a', b's', b'm'];
-/// The program that runs WebAssembly files (rust_apps/src/bin/wasm.rs, on the apps CD).
+/// The program that runs WebAssembly files (userland/runtimes/wasm, on the apps CD).
 const WASM_RUNNER: &str = "wasm";
-/// JavaScript files end with this, and run with the `js` program (rust_apps/src/bin/js.rs).
+/// JavaScript files end with this, and run with the `js` program (userland/runtimes/js).
 const JS_SUFFIX: &str = ".js";
 const JS_RUNNER: &str = "js";
-/// .NET programs (C#, from cs_apps/) end with this; `wasm` runs them with .NET's runtime for
+/// .NET programs (C#, from examples/csharp) end with this; `wasm` runs them with .NET's runtime for
 /// WebAssembly.
 const DOTNET_SUFFIX: &str = ".dll";
 
