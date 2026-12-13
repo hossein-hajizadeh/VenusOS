@@ -1,0 +1,50 @@
+name: build
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install the build tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends build-essential llvm musl-tools \
+            grub-common grub2-common grub-pc-bin grub-efi-amd64-bin mtools xorriso \
+            qemu-system-x86 qemu-utils
+
+      - name: Install the Rust toolchain of rust-toolchain.toml
+        run: rustup toolchain install
+
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            target/tinycc
+          key: sources-${{ hashFiles('**/Cargo.lock', 'Makefile') }}
+
+      - name: Build both CDs
+        run: make iso apps-iso
+
+      # The kernel writes "[INPUT] waiting for a line" to the serial port at the shell's prompt.
+      - name: Boot in QEMU up to the shell
+        run: |
+          make disk.img
+          qemu-system-x86_64 -m 512M -display none -no-reboot -serial file:serial.log \
+            -cdrom VenusOS.iso -drive format=raw,file=disk.img,if=ide \
+            -drive file=apps.iso,media=cdrom,if=ide,index=1 &
+          for _ in $(seq 120); do
+            if grep -aq '\[INPUT\] waiting for a line' serial.log; then echo "shell is up"; exit 0; fi
+            sleep 1
+          done
+          echo "no shell after 120 s"; tail -50 serial.log; exit 1
