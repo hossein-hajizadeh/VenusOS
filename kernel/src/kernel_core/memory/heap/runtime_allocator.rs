@@ -126,7 +126,7 @@ impl RuntimeAllocator {
         }
         let header = (ptr as usize - core::mem::size_of::<BlockHeader>()) as *mut BlockHeader;
         (*header).free = true;
-        // coalescing ساده (مرحله اول)
+        // alloc joins neighbouring free blocks when it looks for room.
     }
 }
 

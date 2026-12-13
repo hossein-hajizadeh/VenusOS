@@ -1,6 +1,6 @@
 // Interrupt vector definitions for x86_64
 
-pub const APIC_TIMER_VECTOR: u8 = 32; // اولین وقفه قابل استفاده بعد از استثناها
+pub const APIC_TIMER_VECTOR: u8 = 32; // the first vector after the CPU exceptions
 pub const KEYBOARD_VECTOR: u8 = APIC_TIMER_VECTOR + 1;
 pub const MOUSE_VECTOR: u8 = APIC_TIMER_VECTOR + 12; // IRQ12
 pub const SERIAL_VECTOR: u8 = KEYBOARD_VECTOR + 1;

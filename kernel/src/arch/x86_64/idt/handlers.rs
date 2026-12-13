@@ -96,7 +96,7 @@ pub extern "x86-interrupt" fn spurious(_stack: InterruptStackFrame) {
         "[IDT] Spurious APIC interrupt (vector {:#x})",
         SPURIOUS_VECTOR
     );
-    // لااقل یک EOI بدهیم تا APIC منتظر نماند
+    // Send an EOI so the APIC is not left waiting
     local_apic::eoi();
 }
 

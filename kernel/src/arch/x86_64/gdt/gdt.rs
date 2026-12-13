@@ -6,7 +6,7 @@ use x86_64::{
     VirtAddr,
 };
 
-use x86_64::instructions::segmentation::Segment; // لازم برای set_reg()
+use x86_64::instructions::segmentation::Segment; // for set_reg()
 
 pub static mut GDT: Option<(GlobalDescriptorTable, Selectors)> = None;
 pub static mut TSS: Option<TaskStateSegment> = None;
@@ -27,7 +27,7 @@ pub fn init() {
     unsafe {
         let mut tss = TaskStateSegment::new();
 
-        // ساختن استک IST
+        // The stack for double faults (IST)
         const STACK_SIZE: usize = 4096 * 5;
         static mut DF_STACK: [u8; STACK_SIZE] = [0; STACK_SIZE];
 
@@ -38,7 +38,7 @@ pub fn init() {
 
         TSS = Some(tss);
 
-        // ساخت GDT
+        // Build the GDT
         let mut gdt = GlobalDescriptorTable::new();
 
         let code = gdt.add_entry(Descriptor::kernel_code_segment());
@@ -62,7 +62,6 @@ pub fn init() {
 
         gdt.load();
 
-        // اینجا Trait Segment لازم بود
         x86_64::instructions::segmentation::CS::set_reg(sel.code);
         x86_64::instructions::segmentation::DS::set_reg(sel.data);
         x86_64::instructions::segmentation::SS::set_reg(sel.data);
