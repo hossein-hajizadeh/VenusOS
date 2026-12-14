@@ -12,7 +12,7 @@ programs, and compiles C on itself.**
 
 </div>
 
-![VenusOS in VMware: pipes, writing and compiling a C program, surviving a crash, JavaScript, WebAssembly, C# and a game](docs/demo.gif)
+![VenusOS in VMware: pipes, writing and compiling a C program, surviving a crash, two programs under top, JavaScript, WebAssembly, C#, a game and graphics](docs/demo.gif)
 
 ## Highlights
 
